@@ -24,6 +24,7 @@ pub mod system;
 pub mod updater;
 
 use state::AppState;
+use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()

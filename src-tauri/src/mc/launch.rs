@@ -441,19 +441,13 @@ pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>)
 
     // Log pump: readers -> channel -> (buffer, file, UI), batched.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
-    for (stream, pipe) in [("stdout", stdout), ("stderr", stderr)] {
-        if let Some(pipe) = pipe {
-            let tx = tx.clone();
-            let stream = stream.to_string();
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(pipe).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if tx.send((stream.clone(), line)).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+    if let Some(pipe) = stdout {
+        let tx = tx.clone();
+        tokio::spawn(pump_pipe(pipe, "stdout", tx));
+    }
+    if let Some(pipe) = stderr {
+        let tx = tx.clone();
+        tokio::spawn(pump_pipe(pipe, "stderr", tx));
     }
     drop(tx);
 
@@ -563,6 +557,20 @@ fn flush_lines(app: &AppHandle, pending: &mut Vec<(String, String)>) {
         .map(|(stream, line)| serde_json::json!({ "stream": stream, "line": line }))
         .collect();
     let _ = app.emit(GAME_LOG_EVENT, payload);
+}
+
+/// Reads one of the game's pipes line by line into the log channel. Kept
+/// generic so stdout and stderr can be pumped by the same code.
+async fn pump_pipe<R>(reader: R, stream: &'static str, sink: tokio::sync::mpsc::UnboundedSender<(String, String)>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if sink.send((stream.to_string(), line)).is_err() {
+            break;
+        }
+    }
 }
 
 async fn resolve_java(

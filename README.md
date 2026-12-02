@@ -147,10 +147,12 @@ docs/                архитектура, безопасность, огра�
 
 ## Документация
 
+- [**Как запустить на компьютере: пошаговый гайд**](docs/RUN-GUIDE.md)
 - [Архитектура](docs/ARCHITECTURE.md)
 - [Безопасность](docs/SECURITY.md)
 - [Ограничения и планы](docs/LIMITATIONS.md)
 - [Experimental Clients: исследование](docs/EXPERIMENTAL-CLIENTS.md)
+- [Отчёт о тестировании](docs/TESTING.md)
 - [Участие в разработке](CONTRIBUTING.md)
 
 ---

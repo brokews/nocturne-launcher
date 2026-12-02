@@ -244,7 +244,7 @@ pub fn resolve(chain: &[VersionJson]) -> VersionJson {
 
         let merged_arguments = match (resolved.arguments.take(), next.arguments.clone()) {
             (None, None) => None,
-            (Some(mut base), None) => Some(base),
+            (Some(base), None) => Some(base),
             (None, Some(child)) => Some(child),
             (Some(mut base), Some(child)) => {
                 base.game.extend(child.game);
