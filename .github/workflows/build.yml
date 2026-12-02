@@ -40,14 +40,20 @@ jobs:
       - name: Install frontend dependencies
         shell: bash
         run: |
-          # A committed lockfile is used when there is one; without it the
-          # dependencies are resolved from package.json. This is why the earlier
-          # `cache: npm` step failed: it requires a lockfile that did not exist.
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
+          # Retry transient npm registry 404s; persistent failures still fail the job.
+          for attempt in 1 2 3; do
+            if [ -f package-lock.json ]; then
+              if npm ci --no-audit --no-fund; then exit 0; fi
+            else
+              if npm install --no-audit --no-fund; then exit 0; fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((15 * attempt))
+              echo "::warning::Dependency install failed; retrying in ${delay}s (attempt $((attempt + 1))/3)"
+              sleep "$delay"
+            fi
+          done
+          exit 1
 
       - name: Generate application icons from source SVG
         run: npm run icons
