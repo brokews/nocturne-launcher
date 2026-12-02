@@ -26,6 +26,7 @@ export default function App() {
 
   const animations = settings ? settings.appearance.effects.animations && !settings.reducedEffects : false;
   const uiScale = settings?.appearance.uiScale ?? 1;
+  const theme = settings?.appearance.theme ?? "nocturne";
 
   const renderPage = () => {
     switch (page) {
@@ -54,7 +55,7 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="app">
+      <div className="app" data-theme={theme}>
         <Backdrop />
         <div
           style={{
@@ -90,7 +91,7 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="app">
+      <div className="app" data-theme={theme}>
         <Backdrop />
         <div style={{ gridRow: "1 / -1", display: "grid", placeItems: "center", padding: 30 }}>
           <div style={{ maxWidth: 520 }}>
@@ -111,12 +112,12 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" data-theme={theme}>
       <Backdrop />
       <TitleBar />
       <div className="body">
         <Sidebar page={page} onNavigate={setPage} />
-        <main className="main" style={{ zoom: uiScale }}>
+        <main className={`main${page === "home" ? " main--home" : ""}`} style={{ zoom: uiScale }}>
           {animations ? (
             <motion.div
               key={page}

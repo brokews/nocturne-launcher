@@ -51,6 +51,9 @@ pub struct Library {
     pub name: String,
     pub downloads: Option<LibraryDownloads>,
     pub natives: HashMap<String, String>,
+    /// Fabric and Quilt metadata place hashes directly on the library entry.
+    pub sha1: Option<String>,
+    pub size: Option<u64>,
     pub rules: Vec<Rule>,
     pub extract: Option<Extract>,
     /// Present on loader-supplied libraries that have no `downloads` block.

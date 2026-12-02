@@ -14,7 +14,7 @@ use crate::accounts::Account;
 use crate::error::{AppError, Result};
 use crate::logs;
 use crate::mc::install;
-use crate::mc::version_json::{self, VersionJson};
+use crate::mc::version_json::{self, Library, VersionJson};
 use crate::paths;
 use crate::profiles::Profile;
 use crate::progress::{GAME_LOG_EVENT, GAME_STATE_EVENT};
@@ -112,6 +112,18 @@ fn strip_memory_flags(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Resolves library metadata into its local Maven-repository path. Fabric and
+/// Quilt metadata commonly publish a repository URL and Maven coordinates
+/// without Mojang's `downloads.artifact` object.
+fn library_classpath_path(library: &Library) -> Option<String> {
+    library
+        .downloads
+        .as_ref()
+        .and_then(|downloads| downloads.artifact.as_ref())
+        .and_then(|artifact| artifact.path.clone())
+        .or_else(|| version_json::maven_path(&library.name))
+}
+
 pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
     if input.version.main_class.trim().is_empty() {
         return Err(AppError::msg(
@@ -125,27 +137,30 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
         paths::ensure_dir(&natives_dir)?;
     }
 
-    // Classpath: every allowed library plus the game jar.
+    // Classpath: every allowed library plus the game jar. Loader metadata often
+    // has no `downloads` block, so derive its Maven path from the coordinates.
+    let libraries_root = input.mc_root.join("libraries");
     let mut classpath_entries: Vec<String> = Vec::new();
     for library in &input.version.libraries {
         if !version_json::rules_allow(&library.rules, &features) {
             continue;
         }
-        let Some(downloads) = &library.downloads else {
+        let Some(relative) = library_classpath_path(library) else {
             continue;
         };
-        let Some(artifact) = &downloads.artifact else {
-            continue;
-        };
-        let relative = artifact
-            .path
-            .clone()
-            .or_else(|| version_json::maven_path(&library.name));
-        let Some(relative) = relative else { continue };
-        let full = input.mc_root.join("libraries").join(relative);
-        if full.exists() {
+        let full = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+        if full.is_file() {
             classpath_entries.push(full.to_string_lossy().to_string());
         }
+    }
+    if input.version.main_class.starts_with("net.fabricmc.loader.")
+        && !classpath_entries.iter().any(|entry| {
+            entry.replace('\\', "/").contains("/net/fabricmc/fabric-loader/")
+        })
+    {
+        return Err(AppError::msg(
+            "The Fabric loader library is missing from this installation. Open Versions → Installed and choose Repair for this Fabric version.",
+        ));
     }
     let client_jar = install::version_dir(input.mc_root, input.version_id)
         .join(format!("{}.jar", paths::sanitize_segment(input.version_id)));
@@ -612,4 +627,41 @@ async fn resolve_java(
     Err(AppError::msg(format!(
         "No Java {required} was found on this computer. Open Settings -> Java and install or select a runtime."
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::library_classpath_path;
+    use crate::mc::version_json::{Artifact, Library, LibraryDownloads};
+
+    #[test]
+    fn loader_library_without_downloads_uses_maven_coordinates() {
+        let library = Library {
+            name: "net.fabricmc:fabric-loader:0.16.9".into(),
+            ..Library::default()
+        };
+        assert_eq!(
+            library_classpath_path(&library).as_deref(),
+            Some("net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar")
+        );
+    }
+
+    #[test]
+    fn explicit_artifact_path_takes_precedence_over_maven_coordinates() {
+        let library = Library {
+            name: "net.fabricmc:fabric-loader:0.16.9".into(),
+            downloads: Some(LibraryDownloads {
+                artifact: Some(Artifact {
+                    path: Some("custom/fabric-loader.jar".into()),
+                    ..Artifact::default()
+                }),
+                ..LibraryDownloads::default()
+            }),
+            ..Library::default()
+        };
+        assert_eq!(
+            library_classpath_path(&library).as_deref(),
+            Some("custom/fabric-loader.jar")
+        );
+    }
 }

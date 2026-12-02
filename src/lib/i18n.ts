@@ -92,6 +92,12 @@ const D: Record<string, Pair> = {
   "home.neverPlayed": ["Never played", "Ещё не запускался"],
   "home.needsInstall": ["This version is not installed yet", "Эта версия ещё не установлена"],
   "home.noProfile": ["Create a profile to begin", "Создайте профиль, чтобы начать"],
+  "home.createProfile": ["Create a profile", "Создать профиль"],
+  "home.javaRequired": ["Java {major} is recommended for this version", "Для этой версии рекомендуется Java {major}"],
+  "home.javaHint": ["Install the official Mojang runtime for the most reliable launch.", "Установите официальную среду Mojang для надёжного запуска."],
+  "home.javaOfferTitle": ["Install Java {major}?", "Установить Java {major}?"],
+  "home.javaOfferMessage": ["This Minecraft version is best supported with Java {major}. NOCTURNE can download the official Mojang runtime.", "Эта версия Minecraft лучше всего работает с Java {major}. NOCTURNE может загрузить официальную среду Mojang."],
+  "home.javaInstall": ["Install Java {major}", "Установить Java {major}"],
   "home.recentLog": ["Recent console", "Последние строки консоли"],
   "home.noLog": ["Nothing logged yet", "Логов пока нет"],
 
@@ -287,6 +293,10 @@ const D: Record<string, Pair> = {
   "settings.notifications": ["Notifications", "Уведомления"],
   "settings.confirmDestructive": ["Confirm destructive actions", "Подтверждать опасные действия"],
   "settings.background": ["Background", "Фон"],
+  "settings.theme": ["Launcher theme", "Тема лаунчера"],
+  "settings.theme.nocturne": ["Nocturne · wine and silver", "Nocturne · вино и серебро"],
+  "settings.theme.bloodmoon": ["Blood moon · crimson velvet", "Кровавая луна · багровый бархат"],
+  "settings.theme.frost": ["Frozen crypt · cold silver", "Ледяной склеп · холодное серебро"],
   "settings.backgroundImport": ["Choose image or GIF", "Выбрать изображение или GIF"],
   "settings.backgroundReset": ["Reset to default", "Сбросить к стандартному"],
   "settings.backgroundDim": ["Darkening", "Затемнение"],
@@ -360,6 +370,7 @@ const D: Record<string, Pair> = {
   "toast.backgroundReset": ["Background reset", "Фон сброшен"],
   "toast.skinImported": ["Skin imported", "Скин загружен"],
   "toast.noJava": ["No suitable Java found", "Подходящая Java не найдена"],
+  "toast.javaInstalled": ["Java {major} is installed and selected for this profile", "Java {major} установлена и выбрана для этого профиля"],
 };
 
 const LOWER: Record<string, string> = {

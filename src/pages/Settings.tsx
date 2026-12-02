@@ -218,6 +218,18 @@ export function SettingsPage() {
 
       {section === "appearance" && (
         <>
+          <Panel title={t("settings.theme")}>
+            <SelectField
+              label={t("settings.theme")}
+              value={appearance.theme}
+              onChange={(theme) => patchAppearance({ theme })}
+              options={[
+                { value: "nocturne", label: t("settings.theme.nocturne") },
+                { value: "bloodmoon", label: t("settings.theme.bloodmoon") },
+                { value: "frost", label: t("settings.theme.frost") },
+              ]}
+            />
+          </Panel>
           <Panel title={t("settings.background")}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
               <Button icon="upload" onClick={() => void importBackground()}>

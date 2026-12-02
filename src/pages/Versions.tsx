@@ -5,7 +5,7 @@ import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import { Chip, Empty, Panel, ProgressBar } from "../components/Panel";
 import { errorMessage, formatDate, formatMb } from "../lib/format";
-import { api } from "../lib/ipc";
+import { api, isDesktop } from "../lib/ipc";
 import { useStore } from "../state/store";
 import type { InstalledVersion, LoaderVersion, VersionSummary } from "../lib/types";
 
@@ -33,6 +33,7 @@ export function VersionsPage() {
     reloadManifest,
     askConfirm,
     settings,
+    saveSettings,
   } = useStore();
 
   const [filter, setFilter] = useState<Filter>("all");
@@ -44,6 +45,9 @@ export function VersionsPage() {
   const [loaderBusy, setLoaderBusy] = useState(false);
   const [profileId, setProfileId] = useState(activeProfile?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const [javaMajor, setJavaMajor] = useState<number | null>(null);
+  const [javaAvailable, setJavaAvailable] = useState<boolean | null>(null);
+  const [javaInstallBusy, setJavaInstallBusy] = useState(false);
 
   useEffect(() => {
     void reloadManifest();
@@ -78,6 +82,44 @@ export function VersionsPage() {
   }
 
   useEffect(() => {
+    if (!target) {
+      setJavaMajor(null);
+      setJavaAvailable(null);
+      return;
+    }
+    let cancelled = false;
+    setJavaAvailable(null);
+    const checkJava = async () => {
+      const required = await api.javaRequirement(target.id);
+      if (!cancelled) setJavaMajor(required);
+      if (!isDesktop) return;
+      let runtimes = await api.detectJava();
+      const selectedProfile = profiles.find((profile) => profile.id === profileId);
+      const profileJavaPath = selectedProfile?.javaPath?.trim();
+      if (
+        profileJavaPath &&
+        !runtimes.some((runtime) => runtime.path.toLowerCase() === profileJavaPath.toLowerCase())
+      ) {
+        try {
+          runtimes = [...runtimes, await api.probeJava(profileJavaPath)];
+        } catch {
+          // A stale profile path is handled by the install suggestion below.
+        }
+      }
+      const available = runtimes.some(
+        (runtime) => runtime.major === required || (required >= 16 && runtime.major > required),
+      );
+      if (!cancelled) setJavaAvailable(available);
+    };
+    void checkJava().catch(() => {
+      if (!cancelled) setJavaAvailable(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [target?.id, profileId, profiles]);
+
+  useEffect(() => {
     if (!target || loader === "vanilla") {
       setLoaderList([]);
       setLoaderVersion("");
@@ -101,11 +143,42 @@ export function VersionsPage() {
     };
   }, [target, loader, notify]);
 
+  async function installSuggestedJava(): Promise<boolean> {
+    if (!javaMajor) return false;
+    setJavaInstallBusy(true);
+    try {
+      const runtime = await api.installJava(javaMajor);
+      const selectedProfile = profiles.find((profile) => profile.id === profileId);
+      if (selectedProfile) {
+        await api.updateProfile({ ...selectedProfile, javaPath: runtime.path });
+        await reloadProfiles();
+      } else {
+        await saveSettings({ javaPath: runtime.path });
+      }
+      setJavaAvailable(true);
+      notify(t("toast.javaInstalled", { major: javaMajor }), "success");
+      return true;
+    } catch (cause) {
+      notify(errorMessage(cause), "error");
+      return false;
+    } finally {
+      setJavaInstallBusy(false);
+    }
+  }
+
   async function install() {
     if (!target) return;
     if (loader !== "vanilla" && !loaderVersion) {
       notify(t("versions.noLoaderBuilds"), "error");
       return;
+    }
+    if (isDesktop && javaMajor && javaAvailable === false) {
+      const approved = await askConfirm({
+        title: t("home.javaOfferTitle", { major: javaMajor }),
+        message: t("home.javaOfferMessage", { major: javaMajor }),
+        confirmLabel: t("home.javaInstall", { major: javaMajor }),
+      });
+      if (approved && !(await installSuggestedJava())) return;
     }
     setBusy(true);
     try {
@@ -355,6 +428,23 @@ export function VersionsPage() {
               hint={settings ? `${t("status.ram")}: ${formatMb(settings.maxRamMb)}` : undefined}
             />
           </div>
+          {isDesktop && javaAvailable === false && javaMajor !== null && (
+            <div className="home-java-callout versions-java-callout">
+              <div>
+                <strong>{t("home.javaRequired", { major: javaMajor })}</strong>
+                <span>{t("home.javaHint")}</span>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="download"
+                loading={javaInstallBusy}
+                onClick={() => void installSuggestedJava()}
+              >
+                {t("home.javaInstall", { major: javaMajor })}
+              </Button>
+            </div>
+          )}
           <div className="field__hint">
             {t("versions.subtitle")}
           </div>

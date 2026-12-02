@@ -21,6 +21,7 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     system,
     liveLog,
     notify,
+    askConfirm,
     refreshGame,
     reloadInstalled,
     reloadProfiles,
@@ -29,6 +30,8 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
 
   const [phase, setPhase] = useState<"idle" | "install" | "launch">("idle");
   const [javaMajor, setJavaMajor] = useState<number | null>(null);
+  const [javaAvailable, setJavaAvailable] = useState<boolean | null>(null);
+  const [javaInstallBusy, setJavaInstallBusy] = useState(false);
 
   useEffect(() => {
     void reloadInstalled();
@@ -39,21 +42,39 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     const version = activeProfile?.mcVersion;
     if (!version) {
       setJavaMajor(null);
+      setJavaAvailable(null);
       return;
     }
     let cancelled = false;
-    api
-      .javaRequirement(version)
-      .then((major) => {
-        if (!cancelled) setJavaMajor(major);
-      })
-      .catch(() => {
-        if (!cancelled) setJavaMajor(null);
-      });
+    setJavaAvailable(null);
+    const checkJava = async () => {
+      const required = await api.javaRequirement(version);
+      if (!cancelled) setJavaMajor(required);
+      if (!isDesktop) return;
+      let runtimes = await api.detectJava();
+      const profileJavaPath = activeProfile?.javaPath?.trim();
+      if (
+        profileJavaPath &&
+        !runtimes.some((runtime) => runtime.path.toLowerCase() === profileJavaPath.toLowerCase())
+      ) {
+        try {
+          runtimes = [...runtimes, await api.probeJava(profileJavaPath)];
+        } catch {
+          // A stale profile path is handled by the install suggestion below.
+        }
+      }
+      const available = runtimes.some(
+        (runtime) => runtime.major === required || (required >= 16 && runtime.major > required),
+      );
+      if (!cancelled) setJavaAvailable(available);
+    };
+    void checkJava().catch(() => {
+      if (!cancelled) setJavaAvailable(null);
+    });
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.mcVersion]);
+  }, [activeProfile?.mcVersion, activeProfile?.javaPath, settings?.javaPath]);
 
   useEffect(() => {
     if (game.running) setPhase("idle");
@@ -66,11 +87,29 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
   );
 
   const installTask = runningTasks.find((task) => task.taskId.startsWith("install-"));
-  const busy = phase === "install" || phase === "launch";
+  const busy = phase === "install" || phase === "launch" || javaInstallBusy;
   const percent =
     installTask && installTask.total > 0
       ? Math.round((installTask.current / installTask.total) * 100)
       : 0;
+
+  async function installRequiredJava(): Promise<boolean> {
+    if (!javaMajor || !activeProfile) return false;
+    setJavaInstallBusy(true);
+    try {
+      const runtime = await api.installJava(javaMajor);
+      await api.updateProfile({ ...activeProfile, javaPath: runtime.path });
+      await reloadProfiles();
+      setJavaAvailable(true);
+      notify(t("toast.javaInstalled", { major: javaMajor }), "success");
+      return true;
+    } catch (cause) {
+      notify(errorMessage(cause), "error");
+      return false;
+    } finally {
+      setJavaInstallBusy(false);
+    }
+  }
 
   async function handlePlay() {
     if (!activeProfile) {
@@ -86,6 +125,15 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
         notify(errorMessage(cause), "error");
       }
       return;
+    }
+    if (javaInstallBusy) return;
+    if (isDesktop && javaMajor && javaAvailable === false) {
+      const approved = await askConfirm({
+        title: t("home.javaOfferTitle", { major: javaMajor }),
+        message: t("home.javaOfferMessage", { major: javaMajor }),
+        confirmLabel: t("home.javaInstall", { major: javaMajor }),
+      });
+      if (approved && !(await installRequiredJava())) return;
     }
     try {
       if (!isInstalled) {
@@ -110,13 +158,15 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     }
   }
 
-  const playLabel = game.running
-    ? t("home.stop")
-    : phase === "install"
-      ? `${t("home.installing")} ${percent}%`
-      : phase === "launch"
-        ? t("home.launching")
-        : t("home.play");
+  const playLabel = !activeProfile
+    ? t("home.createProfile")
+    : game.running
+      ? t("home.stop")
+      : phase === "install"
+        ? `${t("home.installing")} ${percent}%`
+        : phase === "launch"
+          ? t("home.launching")
+          : t("home.play");
 
   const accountKind = activeAccount
     ? activeAccount.kind === "microsoft"
@@ -125,7 +175,7 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     : t("common.none");
 
   return (
-    <div className="page">
+    <div className="page home-page">
       <div className="page__head">
         <div>
           <div className="eyebrow">NOCTURNE</div>
@@ -196,16 +246,54 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
             </div>
           </div>
 
+          {isDesktop && javaAvailable === false && javaMajor !== null && (
+            <div className="home-java-callout">
+              <div>
+                <strong>{t("home.javaRequired", { major: javaMajor })}</strong>
+                <span>{t("home.javaHint")}</span>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="download"
+                loading={javaInstallBusy}
+                onClick={() => void installRequiredJava()}
+              >
+                {t("home.javaInstall", { major: javaMajor })}
+              </Button>
+            </div>
+          )}
+
           <div className="hero__center">
             <button
               type="button"
-              className={`play${busy ? " play--busy" : ""}${game.running ? " play--running" : ""}`}
+              className={`home-launch${game.running ? " home-launch--running" : ""}`}
               onClick={() => void handlePlay()}
-              disabled={phase === "install" || phase === "launch"}
+              disabled={busy}
               aria-label={playLabel}
             >
-              {!busy && !game.running && <span className="play__ring" />}
-              {playLabel}
+              <span className="home-launch__symbol">
+                {busy ? (
+                  <span className="btn__spinner" />
+                ) : (
+                  <Icon name={game.running ? "stop" : activeProfile ? "play" : "users"} />
+                )}
+              </span>
+              <span className="home-launch__copy">
+                <strong>{playLabel}</strong>
+                <small>
+                  {activeProfile ? `${activeProfile.mcVersion} · ${activeProfile.loader}` : t("profiles.subtitle")}
+                </small>
+              </span>
+              <span className="home-launch__hint">
+                {game.running
+                  ? t("home.running")
+                  : activeProfile
+                    ? isInstalled
+                      ? t("status.ready")
+                      : t("home.needsInstall")
+                    : t("common.open")}
+              </span>
             </button>
           </div>
 
@@ -308,7 +396,7 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
           >
             <div
               className="log-view"
-              style={{ height: 132, fontSize: 10.5, padding: "8px 10px" }}
+              style={{ height: 72, fontSize: 10.5, padding: "8px 10px" }}
             >
               {liveLog.length === 0 ? (
                 <span style={{ color: "var(--silver-600)" }}>{t("home.noLog")}</span>

@@ -243,6 +243,18 @@ pub async fn build_plan(
                                 .with_size(artifact.size),
                         );
                     }
+                } else if let (Some(base), Some(relative)) =
+                    (&library.url, version_json::maven_path(&library.name))
+                {
+                    if !base.is_empty() {
+                        let dest = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+                        let url = format!("{}/{}", base.trim_end_matches('/'), relative);
+                        items.push(
+                            DownloadItem::new(url, dest, library.name.clone())
+                                .with_sha1(library.sha1.clone())
+                                .with_size(library.size),
+                        );
+                    }
                 }
                 if let Some(template) = library.natives.get("windows") {
                     let classifier = version_json::natives_classifier(template);
@@ -285,7 +297,11 @@ pub async fn build_plan(
                     if !base.is_empty() {
                         let dest = paths::ensure_within(&libraries_root, Path::new(&relative))?;
                         let url = format!("{}/{}", base.trim_end_matches('/'), relative);
-                        items.push(DownloadItem::new(url, dest, library.name.clone()));
+                        items.push(
+                            DownloadItem::new(url, dest, library.name.clone())
+                                .with_sha1(library.sha1.clone())
+                                .with_size(library.size),
+                        );
                     }
                 }
             }
