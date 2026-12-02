@@ -266,9 +266,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const next = { ...current };
         if (payload.done) {
           delete next[payload.taskId];
-          if (payload.failed && payload.message) {
-            window.setTimeout(() => undefined, 0);
-          }
         } else {
           next[payload.taskId] = payload;
         }
