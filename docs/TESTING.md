@@ -14,10 +14,23 @@ Java. Поэтому проверки разделены на те, что вы�
 | Проверка | Способ | Результат |
 | --- | --- | --- |
 | Сборка интерфейса (TypeScript strict + Vite) | `npm run build` в среде публикации превью | Успешно |
-| Установка зависимостей | `npm install` | Успешно |
-| Синтаксис Rust, типы, зависимости | `cargo build --release` в GitHub Actions | См. историю Actions |
-| Генерация иконки из SVG | `npm run icons` | Выполняется в CI до сборки |
-| Установщик NSIS | `npm run tauri build` | Артефакт `nocturne-windows` |
+| Установка зависимостей | `npm install` / `npm ci` | Успешно |
+| Генерация иконки из SVG | `npm run icons` | Успешно в CI до сборки |
+| Сборка Rust и Tauri (release, NSIS) | `npm run tauri build` в GitHub Actions, job 143592853804 | Успешно, 12 мин 55 с |
+| Установщик NSIS | `tauri_bundler` → `bundle/nsis/NOCTURNE_0.1.0_x64-setup.exe` | Собран, 2 607 831 байт |
+| Артефакт `nocturne-windows` | `actions/upload-artifact@v4` | Загружен, 2 файла, 5 870 776 байт |
+
+Ссылка на успешный запуск: `github.com/brokews/nocturne-launcher/actions/runs/46918440836`.
+Внутри артефакта `nocturne-windows.zip`: `NOCTURNE_0.1.0_x64-setup.exe` и `nocturne.exe`.
+
+## История сборок и причины падений
+
+| Запуск | Итог | Настоящая причина | Что исправлено |
+| --- | --- | --- | --- |
+| 56ea018 | Ошибка на шаге «Install Node» | `setup-node` с `cache: npm` требует lockfile, а `package-lock.json` в репозитории нет | Шаг кеширования npm убран |
+| b848bcb | Ошибка в «Build NOCTURNE», 8 мин 05 с | Ошибки компиляции Rust: `E0308` (stdout и stderr в одном массиве кортежей в `mc/launch.rs`), `E0599` (`App::manage` без импорта `tauri::Manager` в `lib.rs`), `E0382` | Обобщённая функция `pump_pipe` вместо массива, импорт `Manager`, копия пути в `spawn_blocking` |
+| 750968d | Ошибка в «Build NOCTURNE», 7 мин 38 с | `E0382`: `target` перемещался в замыкание `spawn_blocking`, а затем использовался в `InstallResult` (`mc/install.rs`) | Путь клонируется перед замыканием; убран неиспользуемый импорт в `mods.rs` |
+| 0468714 | Успешно, 12 мин 55 с | — | Версии зависимостей закреплены, установка `npm ci`/`npm install` по наличию lockfile |
 
 ## Не проверено (требует Windows-машины с запуском)
 
