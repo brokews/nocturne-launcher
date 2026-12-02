@@ -430,7 +430,7 @@ async fn fetch_pack_archive(
 
 fn parse_pack_manifest(bytes: &[u8]) -> Result<PackManifest> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.to_vec()))?;
-    let mut entry = archive
+    let entry = archive
         .by_name("modrinth.index.json")
         .map_err(|_| AppError::msg("The .mrpack archive has no modrinth.index.json"))?;
     if entry.size() > MAX_MRPACK_MANIFEST_BYTES {
@@ -767,10 +767,14 @@ pub async fn install_pack(request: PackInstallRequest<'_>) -> Result<InstalledMo
 #[cfg(test)]
 mod modpack_tests {
     use super::safe_pack_path;
+    use std::path::Path;
 
     #[test]
     fn accepts_nested_relative_modpack_paths() {
-        assert_eq!(safe_pack_path("mods/example.jar").unwrap().to_string_lossy(), "mods/example.jar");
+        assert_eq!(
+            safe_pack_path("mods/example.jar").unwrap(),
+            Path::new("mods").join("example.jar")
+        );
     }
 
     #[test]
