@@ -436,10 +436,12 @@ pub async fn install_version(
 
     let target = natives_dir(&mc_root, version_id);
     let natives = plan.natives.clone();
+    // The closure gets its own copy so `target` is still available below.
+    let extract_into = target.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         for job in &natives {
             if job.archive.exists() {
-                extract_natives(job, &target)?;
+                extract_natives(job, &extract_into)?;
             }
         }
         Ok(())

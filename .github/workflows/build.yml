@@ -30,8 +30,24 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Show toolchain versions
+        run: |
+          node --version
+          npm --version
+          rustc --version
+          cargo --version
+
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        shell: bash
+        run: |
+          # A committed lockfile is used when there is one; without it the
+          # dependencies are resolved from package.json. This is why the earlier
+          # `cache: npm` step failed: it requires a lockfile that did not exist.
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Generate application icons from source SVG
         run: npm run icons
