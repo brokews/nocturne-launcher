@@ -1002,7 +1002,7 @@ pub fn reset_background(app: AppHandle, state: State<'_, AppState>) -> Result<Ba
 #[tauri::command]
 pub fn get_skin(app: AppHandle, state: State<'_, AppState>, account_id: String) -> Option<SkinInfo> {
     let account = state
-        .active_account(Some(&account_id))
+        .active_account(Some(account_id.as_str()))
         .or_else(|| state.active_account(None))?;
     skins::current(&app, &account)
 }
