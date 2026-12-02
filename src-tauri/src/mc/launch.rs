@@ -1,0 +1,607 @@
+//! Building the Java command line for a profile and supervising the process:
+//! streaming its console into the launcher, keeping a log file, and shutting it
+//! down cleanly.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::accounts::Account;
+use crate::error::{AppError, Result};
+use crate::logs;
+use crate::mc::install;
+use crate::mc::version_json::{self, VersionJson};
+use crate::paths;
+use crate::profiles::Profile;
+use crate::progress::{GAME_LOG_EVENT, GAME_STATE_EVENT};
+use crate::settings::Settings;
+use crate::state::{lock, AppState, GameSession};
+
+#[derive(Debug, Clone)]
+pub struct PreparedLaunch {
+    pub java: PathBuf,
+    pub args: Vec<String>,
+    pub main_class: String,
+    pub game_dir: PathBuf,
+    pub natives_dir: PathBuf,
+    pub log_config: Option<PathBuf>,
+}
+
+pub struct LaunchInput<'a> {
+    pub settings: &'a Settings,
+    pub profile: &'a Profile,
+    pub account: &'a Account,
+    pub version: &'a VersionJson,
+    pub version_id: &'a str,
+    pub mc_root: &'a Path,
+    pub game_dir: &'a Path,
+    pub java_path: &'a Path,
+}
+
+fn substitute(template: &str, vars: &HashMap<&str, String>) -> String {
+    let mut output = template.to_string();
+    for (key, value) in vars {
+        output = output.replace(&format!("${{{key}}}"), value);
+    }
+    output
+}
+
+fn flatten_arguments(
+    values: &[serde_json::Value],
+    features: &HashMap<String, bool>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        if let Some(text) = value.as_str() {
+            out.push(text.to_string());
+            continue;
+        }
+        let allowed = value
+            .get("rules")
+            .and_then(|rules| serde_json::from_value::<Vec<version_json::Rule>>(rules.clone()).ok())
+            .map(|rules| version_json::rules_allow(&rules, features))
+            .unwrap_or(true);
+        if !allowed {
+            continue;
+        }
+        match value.get("value") {
+            Some(serde_json::Value::String(text)) => out.push(text.clone()),
+            Some(serde_json::Value::Array(items)) => {
+                for item in items {
+                    if let Some(text) = item.as_str() {
+                        out.push(text.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Splits a legacy `minecraftArguments` string, honouring quotes.
+fn split_legacy_arguments(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            ' ' if !quoted => {
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn strip_memory_flags(args: &[String]) -> Vec<String> {
+    args.iter()
+        .filter(|arg| !arg.starts_with("-Xmx") && !arg.starts_with("-Xms"))
+        .cloned()
+        .collect()
+}
+
+pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
+    if input.version.main_class.trim().is_empty() {
+        return Err(AppError::msg(
+            "This version has no main class, so it cannot be launched",
+        ));
+    }
+
+    let features = version_json::features();
+    let natives_dir = install::natives_dir(input.mc_root, input.version_id);
+    if !natives_dir.exists() {
+        paths::ensure_dir(&natives_dir)?;
+    }
+
+    // Classpath: every allowed library plus the game jar.
+    let mut classpath_entries: Vec<String> = Vec::new();
+    for library in &input.version.libraries {
+        if !version_json::rules_allow(&library.rules, &features) {
+            continue;
+        }
+        let Some(downloads) = &library.downloads else {
+            continue;
+        };
+        let Some(artifact) = &downloads.artifact else {
+            continue;
+        };
+        let relative = artifact
+            .path
+            .clone()
+            .or_else(|| version_json::maven_path(&library.name));
+        let Some(relative) = relative else { continue };
+        let full = input.mc_root.join("libraries").join(relative);
+        if full.exists() {
+            classpath_entries.push(full.to_string_lossy().to_string());
+        }
+    }
+    let client_jar = install::version_dir(input.mc_root, input.version_id)
+        .join(format!("{}.jar", paths::sanitize_segment(input.version_id)));
+    classpath_entries.push(client_jar.to_string_lossy().to_string());
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let classpath = classpath_entries.join(separator);
+
+    let assets_root = input.mc_root.join("assets");
+    let assets_index_name = input
+        .version
+        .asset_index
+        .as_ref()
+        .map(|index| index.id.clone())
+        .or_else(|| input.version.assets.clone())
+        .unwrap_or_else(|| "legacy".to_string());
+
+    let log_config = input
+        .version
+        .logging
+        .as_ref()
+        .and_then(|logging| logging.client.as_ref())
+        .and_then(|client| {
+            let name = client
+                .file
+                .path
+                .clone()
+                .unwrap_or_else(|| format!("{}.xml", client.log_type));
+            let path = assets_root
+                .join("log_configs")
+                .join(paths::sanitize_segment(&name));
+            if path.exists() {
+                Some(path)
+            } else {
+                None
+            }
+        });
+
+    let min_ram = if input.profile.min_ram_mb > 0 {
+        input.profile.min_ram_mb
+    } else {
+        input.settings.min_ram_mb
+    };
+    let max_ram = if input.profile.max_ram_mb > 0 {
+        input.profile.max_ram_mb
+    } else {
+        input.settings.max_ram_mb
+    };
+
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("auth_player_name", input.account.name.clone());
+    vars.insert("version_name", input.version_id.to_string());
+    vars.insert(
+        "game_directory",
+        input.game_dir.to_string_lossy().to_string(),
+    );
+    vars.insert("assets_root", assets_root.to_string_lossy().to_string());
+    vars.insert("game_assets", assets_root.join("virtual").to_string_lossy().to_string());
+    vars.insert("assets_index_name", assets_index_name);
+    vars.insert(
+        "auth_uuid",
+        input.account.uuid.replace('-', "").to_lowercase(),
+    );
+    vars.insert(
+        "auth_access_token",
+        input
+            .account
+            .access_token
+            .clone()
+            .filter(|token| !token.is_empty())
+            .unwrap_or_else(|| "0".to_string()),
+    );
+    vars.insert("clientid", "nocturne".to_string());
+    vars.insert(
+        "auth_xuid",
+        input.account.xuid.clone().unwrap_or_else(|| "0".to_string()),
+    );
+    vars.insert(
+        "user_type",
+        if input.account.kind == "microsoft" {
+            "msa".to_string()
+        } else {
+            "legacy".to_string()
+        },
+    );
+    vars.insert(
+        "version_type",
+        if input.version.version_type.is_empty() {
+            "release".to_string()
+        } else {
+            input.version.version_type.clone()
+        },
+    );
+    vars.insert(
+        "natives_directory",
+        natives_dir.to_string_lossy().to_string(),
+    );
+    vars.insert("launcher_name", "NOCTURNE".to_string());
+    vars.insert(
+        "launcher_version",
+        env!("CARGO_PKG_VERSION").to_string(),
+    );
+    vars.insert("classpath", classpath.clone());
+    vars.insert("resolution_width", "1280".to_string());
+    vars.insert("resolution_height", "720".to_string());
+
+    // JVM arguments
+    let mut jvm_args: Vec<String> = vec![
+        format!("-Xms{min_ram}M"),
+        format!("-Xmx{max_ram}M"),
+        format!("-Djava.library.path={}", natives_dir.to_string_lossy()),
+    ];
+    if let Some(config) = &log_config {
+        jvm_args.push(format!(
+            "-Dlog4j.configurationFile={}",
+            config.to_string_lossy()
+        ));
+    }
+
+    let modern_arguments = input.version.arguments.as_ref();
+    let has_classpath_argument = modern_arguments
+        .map(|args| {
+            args.jvm
+                .iter()
+                .any(|value| value.as_str().map(|s| s.contains("${classpath}")).unwrap_or(false))
+        })
+        .unwrap_or(false);
+
+    if let Some(arguments) = modern_arguments {
+        for raw in flatten_arguments(&arguments.jvm, &features) {
+            jvm_args.push(substitute(&raw, &vars));
+        }
+    }
+    if !has_classpath_argument {
+        jvm_args.push("-cp".to_string());
+        jvm_args.push(classpath);
+    }
+
+    let user_jvm = split_legacy_arguments(&input.profile.jvm_args);
+    let settings_jvm = if input.profile.jvm_args.trim().is_empty() {
+        split_legacy_arguments(&input.settings.jvm_args)
+    } else {
+        Vec::new()
+    };
+    jvm_args.extend(strip_memory_flags(&user_jvm));
+    jvm_args.extend(strip_memory_flags(&settings_jvm));
+
+    // Game arguments
+    let mut game_args: Vec<String> = match modern_arguments {
+        Some(arguments) => flatten_arguments(&arguments.game, &features)
+            .into_iter()
+            .map(|raw| substitute(&raw, &vars))
+            .collect(),
+        None => split_legacy_arguments(
+            input.version.minecraft_arguments.as_deref().unwrap_or_default(),
+        )
+        .into_iter()
+        .map(|raw| substitute(&raw, &vars))
+        .collect(),
+    };
+    let extra = if input.profile.extra_args.trim().is_empty() {
+        input.settings.extra_game_args.clone()
+    } else {
+        input.profile.extra_args.clone()
+    };
+    for token in split_legacy_arguments(&extra) {
+        game_args.push(substitute(&token, &vars));
+    }
+
+    let mut args = jvm_args;
+    args.push(input.version.main_class.clone());
+    args.extend(game_args);
+
+    Ok(PreparedLaunch {
+        java: input.java_path.to_path_buf(),
+        args,
+        main_class: input.version.main_class.clone(),
+        game_dir: input.game_dir.to_path_buf(),
+        natives_dir,
+        log_config,
+    })
+}
+
+/// Launches the profile's Minecraft and streams its output.
+pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>) -> Result<u32> {
+    if state.is_game_running() {
+        return Err(AppError::msg("Minecraft is already running"));
+    }
+
+    let settings = state.settings_snapshot();
+    let profile = match profile_id {
+        Some(id) => {
+            let store = lock(&state.profiles);
+            store
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .cloned()
+                .ok_or_else(|| AppError::msg("That profile no longer exists"))?
+        }
+        None => state
+            .active_profile()
+            .ok_or_else(|| AppError::msg("Create a profile before launching"))?,
+    };
+
+    let version_id = profile
+        .installed_version
+        .clone()
+        .unwrap_or_else(|| profile.mc_version.clone());
+    if version_id.trim().is_empty() {
+        return Err(AppError::msg("This profile has no Minecraft version"));
+    }
+
+    let mc_root = paths::minecraft_root(app, &settings)?;
+    let jar = install::version_dir(&mc_root, &version_id)
+        .join(format!("{}.jar", paths::sanitize_segment(&version_id)));
+    if !jar.exists() {
+        return Err(AppError::msg(format!(
+            "Version {version_id} is not installed yet. Install it from the Versions page."
+        )));
+    }
+
+    // Account: refresh a Microsoft session if needed.
+    let mut account = state
+        .active_account(profile.account_id.as_deref())
+        .ok_or_else(|| {
+            AppError::msg(
+                "No account selected. Add a Microsoft or offline account on the Accounts page.",
+            )
+        })?;
+    if account.kind == "microsoft" {
+        crate::accounts::ensure_valid(&state.http, &settings.ms_client_id, &mut account).await?;
+        {
+            let mut store = lock(&state.accounts);
+            if let Some(existing) = store.accounts.iter_mut().find(|a| a.id == account.id) {
+                *existing = account.clone();
+            }
+        }
+        let _ = state.save_accounts(app);
+    }
+
+    // Java runtime.
+    let required = crate::java::required_major(&profile.mc_version);
+    let java_path = resolve_java(app, &settings, &profile, required).await?;
+
+    let chain = install::resolve_chain(app, &settings, &state.http, &version_id).await?;
+    let version = version_json::resolve(&chain);
+
+    let game_dir = crate::profiles::game_dir(app, &settings, &profile)?;
+    paths::ensure_dir(&game_dir)?;
+
+    let prepared = prepare(LaunchInput {
+        settings: &settings,
+        profile: &profile,
+        account: &account,
+        version: &version,
+        version_id: &version_id,
+        mc_root: &mc_root,
+        game_dir: &game_dir,
+        java_path: &java_path,
+    })?;
+
+    let log_path = logs::new_game_log_path(app, &profile.name)?;
+
+    let mut command = tokio::process::Command::new(&prepared.java);
+    command
+        .args(&prepared.args)
+        .current_dir(&prepared.game_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+
+    let mut child = command.spawn().map_err(|e| {
+        AppError::msg(format!(
+            "Java could not be started ({}): {e}",
+            prepared.java.display()
+        ))
+    })?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let pid = child.id().unwrap_or_default();
+
+    *state.child.lock().await = Some(child);
+    *lock(&state.session) = Some(GameSession {
+        profile_id: profile.id.clone(),
+        profile_name: profile.name.clone(),
+        pid,
+        started_at: chrono::Utc::now().timestamp(),
+        log_path: log_path.to_string_lossy().to_string(),
+    });
+
+    // Log pump: readers -> channel -> (buffer, file, UI), batched.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+    for (stream, pipe) in [("stdout", stdout), ("stderr", stderr)] {
+        if let Some(pipe) = pipe {
+            let tx = tx.clone();
+            let stream = stream.to_string();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(pipe).lines();
+                while let Ok(Some(line)) = reader.next_line().await {
+                    if tx.send((stream.clone(), line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    }
+    drop(tx);
+
+    {
+        let app = app.clone();
+        let store = state.logs.clone();
+        let log_path = log_path.clone();
+        tokio::spawn(async move {
+            let mut file = tokio::fs::File::create(&log_path).await.ok();
+            let mut pending: Vec<(String, String)> = Vec::new();
+            let mut ticker = tokio::time::interval(Duration::from_millis(160));
+            loop {
+                tokio::select! {
+                    received = rx.recv() => {
+                        match received {
+                            Some((stream, line)) => {
+                                let safe = logs::redact(&line);
+                                store.push(safe.clone());
+                                if let Some(handle) = file.as_mut() {
+                                    let _ = handle
+                                        .write_all(format!("[{stream}] {safe}\n").as_bytes())
+                                        .await;
+                                }
+                                pending.push((stream, safe));
+                                if pending.len() >= 200 {
+                                    flush_lines(&app, &mut pending);
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        flush_lines(&app, &mut pending);
+                        if let Some(handle) = file.as_mut() {
+                            let _ = handle.flush().await;
+                        }
+                    }
+                }
+            }
+            flush_lines(&app, &mut pending);
+            if let Some(mut handle) = file {
+                let _ = handle.flush().await;
+            }
+        });
+    }
+
+    // Watcher: reports the exit code and clears the session.
+    {
+        let app = app.clone();
+        let child_slot = state.child.clone();
+        let session = state.session.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                let mut guard = child_slot.lock().await;
+                let Some(child) = guard.as_mut() else {
+                    break;
+                };
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        *guard = None;
+                        *lock(&session) = None;
+                        let _ = app.emit(
+                            GAME_STATE_EVENT,
+                            serde_json::json!({
+                                "state": "stopped",
+                                "code": status.code(),
+                                "success": status.success(),
+                            }),
+                        );
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        *guard = None;
+                        *lock(&session) = None;
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    let _ = app.emit(
+        GAME_STATE_EVENT,
+        serde_json::json!({ "state": "running", "pid": pid }),
+    );
+
+    // Remember when the profile was last played.
+    {
+        let mut store = lock(&state.profiles);
+        if let Some(existing) = store.profiles.iter_mut().find(|p| p.id == profile.id) {
+            existing.last_played = Some(chrono::Utc::now().to_rfc3339());
+        }
+    }
+    let _ = state.save_profiles(app);
+
+    Ok(pid)
+}
+
+fn flush_lines(app: &AppHandle, pending: &mut Vec<(String, String)>) {
+    if pending.is_empty() {
+        return;
+    }
+    let payload: Vec<serde_json::Value> = std::mem::take(pending)
+        .into_iter()
+        .map(|(stream, line)| serde_json::json!({ "stream": stream, "line": line }))
+        .collect();
+    let _ = app.emit(GAME_LOG_EVENT, payload);
+}
+
+async fn resolve_java(
+    app: &AppHandle,
+    settings: &Settings,
+    profile: &Profile,
+    required: u32,
+) -> Result<PathBuf> {
+    let explicit = profile
+        .java_path
+        .clone()
+        .or_else(|| settings.java_path.clone())
+        .filter(|value| !value.trim().is_empty());
+    if let Some(path) = &explicit {
+        let candidate = PathBuf::from(path);
+        let candidate = if candidate.is_dir() {
+            candidate.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" })
+        } else {
+            candidate
+        };
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+        return Err(AppError::msg(format!(
+            "The Java path configured for this profile does not exist: {}",
+            candidate.display()
+        )));
+    }
+
+    let detected = crate::java::detect(app, settings, None).await;
+    if let Some(matching) = detected.iter().find(|info| info.major == required) {
+        return Ok(PathBuf::from(&matching.path));
+    }
+    if let Some(any) = detected.first() {
+        if any.major >= required {
+            return Ok(PathBuf::from(&any.path));
+        }
+    }
+    Err(AppError::msg(format!(
+        "No Java {required} was found on this computer. Open Settings -> Java and install or select a runtime."
+    )))
+}

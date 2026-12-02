@@ -1,0 +1,59 @@
+:root {
+  /* Ink: near-black base with a violet undertone */
+  --ink-1000: #050408;
+  --ink-950: #08060c;
+  --ink-900: #0b0910;
+  --ink-850: #0f0c15;
+  --ink-800: #14101b;
+  --ink-700: #1a1523;
+  --ink-600: #221b2d;
+  --ink-500: #2b2338;
+
+  /* Silver: cold white for text and ornaments */
+  --silver-50: #f7f4f9;
+  --silver-100: #eae5ef;
+  --silver-200: #cfc8d7;
+  --silver-300: #aea6ba;
+  --silver-400: #8a8296;
+  --silver-500: #665f73;
+  --silver-600: #4a4553;
+
+  /* Wine: the accent */
+  --wine-300: #c9455f;
+  --wine-400: #a82c46;
+  --wine-500: #8a2038;
+  --wine-600: #67162a;
+  --wine-700: #45101d;
+  --wine-900: #20080e;
+
+  --gold: #c6ae82;
+
+  --line: rgba(184, 172, 198, 0.13);
+  --line-strong: rgba(196, 184, 210, 0.24);
+  --line-hot: rgba(201, 69, 95, 0.42);
+
+  --glow-wine: 0 0 0 1px rgba(201, 69, 95, 0.22), 0 0 28px rgba(138, 32, 56, 0.35);
+  --glow-silver: 0 0 18px rgba(207, 200, 215, 0.18);
+
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  --font-display: "Constantia", "Cambria", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --font-ui: "Segoe UI", "Inter", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "SF Mono", ui-monospace, monospace;
+
+  --shadow-panel: 0 26px 64px rgba(0, 0, 0, 0.55);
+  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.35);
+
+  --ease-out: cubic-bezier(0.22, 0.9, 0.24, 1);
+  --ease-in-out: cubic-bezier(0.6, 0.05, 0.28, 1);
+
+  --titlebar-h: 38px;
+  --statusbar-h: 34px;
+  --sidebar-w: 236px;
+
+  color-scheme: dark;
+}

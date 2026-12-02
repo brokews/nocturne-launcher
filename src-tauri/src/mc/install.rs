@@ -1,0 +1,586 @@
+//! Version installation: builds the exact file plan for a version (client,
+//! libraries, natives, assets), downloads it with verification, and can verify
+//! or repair an existing installation.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use crate::error::{AppError, Result};
+use crate::mc::download::{download_all, DownloadItem, DownloadOpts};
+use crate::mc::manifest;
+use crate::mc::version_json::{self, AssetIndexRef, VersionJson};
+use crate::paths;
+use crate::settings::Settings;
+
+#[derive(Debug, Clone)]
+pub struct NativesJob {
+    pub archive: PathBuf,
+    pub exclusions: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct InstallPlan {
+    pub version_id: String,
+    pub resolved: VersionJson,
+    pub items: Vec<DownloadItem>,
+    pub natives: Vec<NativesJob>,
+    pub asset_index_path: Option<PathBuf>,
+    pub asset_index_id: Option<String>,
+    pub virtual_assets: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallResult {
+    pub version_id: String,
+    pub files: u64,
+    pub natives_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReport {
+    pub checked: u64,
+    pub broken: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledVersion {
+    pub id: String,
+    pub kind: String,
+    pub mc_version: Option<String>,
+    pub loader: Option<String>,
+    pub loader_version: Option<String>,
+    pub size_bytes: u64,
+    pub modified_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct AssetIndexFile {
+    objects: HashMap<String, AssetObject>,
+    #[serde(rename = "virtual")]
+    virtual_assets: bool,
+    #[serde(rename = "map_to_resources")]
+    map_to_resources: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct AssetObject {
+    hash: String,
+    size: u64,
+}
+
+pub fn version_dir(mc_root: &Path, version_id: &str) -> PathBuf {
+    mc_root
+        .join("versions")
+        .join(paths::sanitize_segment(version_id))
+}
+
+pub fn version_json_path(mc_root: &Path, version_id: &str) -> PathBuf {
+    version_dir(mc_root, version_id).join(format!("{}.json", paths::sanitize_segment(version_id)))
+}
+
+pub fn natives_dir(mc_root: &Path, version_id: &str) -> PathBuf {
+    version_dir(mc_root, version_id).join("natives")
+}
+
+/// Loads a version JSON from disk, downloading and caching it if needed.
+pub async fn load_version_json(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    version_id: &str,
+) -> Result<VersionJson> {
+    let mc_root = paths::minecraft_root(app, settings)?;
+    let local = version_json_path(&mc_root, version_id);
+    if local.exists() {
+        if let Ok(json) = paths::read_json::<VersionJson>(&local) {
+            if !json.id.is_empty() {
+                return Ok(json);
+            }
+        }
+    }
+    let summary = manifest::summary_for(app, client, version_id).await?;
+    let json = manifest::fetch_version_json(client, &summary.url).await?;
+    paths::ensure_dir(&version_dir(&mc_root, version_id))?;
+    paths::write_json(&local, &json)?;
+    Ok(json)
+}
+
+/// Walks `inheritsFrom` up to four levels and returns the chain oldest first.
+pub async fn resolve_chain(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    version_id: &str,
+) -> Result<Vec<VersionJson>> {
+    let mut chain: Vec<VersionJson> = Vec::new();
+    let mut current = version_id.to_string();
+    for _ in 0..5 {
+        let json = load_version_json(app, settings, client, &current).await?;
+        let parent = json.inherits_from.clone();
+        chain.push(json);
+        match parent {
+            Some(parent) if !parent.is_empty() => current = parent,
+            _ => break,
+        }
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+fn asset_objects_items(
+    mc_root: &Path,
+    index: &AssetIndexFile,
+) -> Vec<DownloadItem> {
+    let mut items = Vec::with_capacity(index.objects.len());
+    for object in index.objects.values() {
+        if object.hash.len() < 4 {
+            continue;
+        }
+        let prefix = &object.hash[..2];
+        let dest = mc_root
+            .join("assets")
+            .join("objects")
+            .join(prefix)
+            .join(&object.hash);
+        let url = format!("https://resources.download.minecraft.net/{prefix}/{}", object.hash);
+        items.push(
+            DownloadItem::new(url, dest, object.hash.clone())
+                .with_sha1(Some(object.hash.clone()))
+                .with_size(Some(object.size)),
+        );
+    }
+    items
+}
+
+/// Builds the complete file list for a version.
+pub async fn build_plan(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    task_id: &str,
+    version_id: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<InstallPlan> {
+    let mc_root = paths::minecraft_root(app, settings)?;
+    let chain = resolve_chain(app, settings, client, version_id).await?;
+    let resolved = version_json::resolve(&chain);
+    let vdir = version_dir(&mc_root, version_id);
+    paths::ensure_dir(&vdir)?;
+
+    let features = version_json::features();
+    let mut items: Vec<DownloadItem> = Vec::new();
+    let mut natives: Vec<NativesJob> = Vec::new();
+
+    // Game client jar.
+    if let Some(client_download) = resolved.downloads.get("client") {
+        if !client_download.url.is_empty() {
+            items.push(
+                DownloadItem::new(
+                    client_download.url.clone(),
+                    vdir.join(format!("{}.jar", paths::sanitize_segment(version_id))),
+                    "game client",
+                )
+                .with_sha1(client_download.sha1.clone())
+                .with_size(client_download.size),
+            );
+        }
+    }
+
+    // Log4j configuration.
+    if let Some(logging) = resolved.logging.as_ref().and_then(|l| l.client.as_ref()) {
+        if !logging.file.url.is_empty() {
+            let name = logging
+                .file
+                .path
+                .clone()
+                .unwrap_or_else(|| format!("{}.xml", logging.log_type));
+            let dest = mc_root
+                .join("assets")
+                .join("log_configs")
+                .join(paths::sanitize_segment(&name));
+            items.push(
+                DownloadItem::new(logging.file.url.clone(), dest, "logging config")
+                    .with_sha1(logging.file.sha1.clone())
+                    .with_size(logging.file.size),
+            );
+        }
+    }
+
+    let libraries_root = mc_root.join("libraries");
+
+    for library in &resolved.libraries {
+        if !version_json::rules_allow(&library.rules, &features) {
+            continue;
+        }
+        match &library.downloads {
+            Some(downloads) => {
+                if let Some(artifact) = &downloads.artifact {
+                    if !artifact.url.is_empty() {
+                        let relative = artifact
+                            .path
+                            .clone()
+                            .or_else(|| version_json::maven_path(&library.name))
+                            .ok_or_else(|| {
+                                AppError::msg(format!(
+                                    "Cannot work out the file path of library {}",
+                                    library.name
+                                ))
+                            })?;
+                        let dest = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+                        items.push(
+                            DownloadItem::new(artifact.url.clone(), dest, library.name.clone())
+                                .with_sha1(artifact.sha1.clone())
+                                .with_size(artifact.size),
+                        );
+                    }
+                }
+                if let Some(template) = library.natives.get("windows") {
+                    let classifier = version_json::natives_classifier(template);
+                    if let Some(artifact) = downloads.classifiers.get(&classifier) {
+                        if !artifact.url.is_empty() {
+                            let relative = artifact
+                                .path
+                                .clone()
+                                .or_else(|| version_json::maven_path(&library.name))
+                                .unwrap_or_else(|| {
+                                    format!("{}/{}.jar", library.name.replace(':', "/"), classifier)
+                                });
+                            let dest = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+                            items.push(
+                                DownloadItem::new(
+                                    artifact.url.clone(),
+                                    dest.clone(),
+                                    format!("{} natives", library.name),
+                                )
+                                .with_sha1(artifact.sha1.clone())
+                                .with_size(artifact.size),
+                            );
+                            natives.push(NativesJob {
+                                archive: dest,
+                                exclusions: library
+                                    .extract
+                                    .as_ref()
+                                    .map(|extract| extract.exclude.clone())
+                                    .unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+            }
+            None => {
+                // Loader libraries often only carry `name` plus a maven base url.
+                if let (Some(base), Some(relative)) =
+                    (&library.url, version_json::maven_path(&library.name))
+                {
+                    if !base.is_empty() {
+                        let dest = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+                        let url = format!("{}/{}", base.trim_end_matches('/'), relative);
+                        items.push(DownloadItem::new(url, dest, library.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    // Asset index and every asset object it lists.
+    let mut asset_index_path = None;
+    let mut asset_index_id = None;
+    let mut virtual_assets = false;
+    if let Some(index) = resolved.asset_index.as_ref() {
+        if !index.url.is_empty() {
+            let (dest, parsed) = fetch_asset_index(app, settings, client, task_id, &mc_root, index, cancel.clone()).await?;
+            items.extend(asset_objects_items(&mc_root, &parsed));
+            virtual_assets = parsed.virtual_assets || parsed.map_to_resources;
+            asset_index_path = Some(dest);
+            asset_index_id = Some(index.id.clone());
+        }
+    }
+
+    Ok(InstallPlan {
+        version_id: version_id.to_string(),
+        resolved,
+        items,
+        natives,
+        asset_index_path,
+        asset_index_id,
+        virtual_assets,
+    })
+}
+
+async fn fetch_asset_index(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    task_id: &str,
+    mc_root: &Path,
+    index: &AssetIndexRef,
+    cancel: Arc<AtomicBool>,
+) -> Result<(PathBuf, AssetIndexFile)> {
+    let dest = mc_root
+        .join("assets")
+        .join("indexes")
+        .join(format!("{}.json", paths::sanitize_segment(&index.id)));
+
+    let needs_download = !dest.exists()
+        || match (index.size, std::fs::metadata(&dest)) {
+            (Some(expected), Ok(meta)) => meta.len() != expected,
+            _ => false,
+        };
+
+    if needs_download {
+        let item = DownloadItem::new(index.url.clone(), dest.clone(), "asset index")
+            .with_sha1(index.sha1.clone())
+            .with_size(index.size);
+        let mut opts = DownloadOpts::new(task_id, "install");
+        opts.concurrency = 2;
+        opts.retries = settings.download_retries;
+        download_all(app, client.clone(), vec![item], opts, cancel).await?;
+    }
+
+    let text = std::fs::read_to_string(&dest)?;
+    let parsed: AssetIndexFile = serde_json::from_str(&text)?;
+    Ok((dest, parsed))
+}
+
+/// Extracts native libraries, refusing any archive entry that would escape the
+/// target directory.
+fn extract_natives(job: &NativesJob, target: &Path) -> Result<()> {
+    let file = std::fs::File::open(&job.archive)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    paths::ensure_dir(target)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let name = relative.to_string_lossy().replace('\\', "/");
+        if entry.is_dir() {
+            continue;
+        }
+        if job
+            .exclusions
+            .iter()
+            .any(|exclusion| name.starts_with(exclusion.trim_end_matches('/')))
+        {
+            continue;
+        }
+        let out_path = paths::ensure_within(target, &relative)?;
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&out_path)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
+    Ok(())
+}
+
+/// Legacy asset indexes (pre-1.7) expect assets in a flat `virtual` folder.
+fn materialize_virtual_assets(mc_root: &Path, index_id: &str, objects: &AssetIndexFile) -> Result<()> {
+    let target = mc_root.join("assets").join("virtual").join(paths::sanitize_segment(index_id));
+    for (name, object) in &objects.objects {
+        if object.hash.len() < 4 {
+            continue;
+        }
+        let source = mc_root
+            .join("assets")
+            .join("objects")
+            .join(&object.hash[..2])
+            .join(&object.hash);
+        if !source.exists() {
+            continue;
+        }
+        let dest = paths::ensure_within(&target, Path::new(name))?;
+        if dest.exists() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let _ = std::fs::copy(&source, &dest);
+    }
+    Ok(())
+}
+
+pub async fn install_version(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    task_id: &str,
+    version_id: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<InstallResult> {
+    let mc_root = paths::minecraft_root(app, settings)?;
+    let plan = build_plan(app, settings, client, task_id, version_id, cancel.clone()).await?;
+
+    let mut opts = DownloadOpts::new(task_id, "install");
+    opts.concurrency = settings.concurrent_downloads;
+    opts.retries = settings.download_retries;
+    let files = plan.items.len() as u64;
+    download_all(app, client.clone(), plan.items, opts, cancel.clone()).await?;
+
+    // Persist the resolved JSON so launching never needs the network.
+    paths::write_json(
+        &version_json_path(&mc_root, version_id),
+        &plan.resolved,
+    )?;
+
+    let target = natives_dir(&mc_root, version_id);
+    let natives = plan.natives.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        for job in &natives {
+            if job.archive.exists() {
+                extract_natives(job, &target)?;
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("Extracting natives failed: {e}")))??;
+
+    if plan.virtual_assets {
+        if let (Some(index_id), Some(index_path)) = (&plan.asset_index_id, &plan.asset_index_path) {
+            if let Ok(text) = std::fs::read_to_string(index_path) {
+                if let Ok(parsed) = serde_json::from_str::<AssetIndexFile>(&text) {
+                    let _ = materialize_virtual_assets(&mc_root, index_id, &parsed);
+                }
+            }
+        }
+    }
+
+    Ok(InstallResult {
+        version_id: version_id.to_string(),
+        files,
+        natives_dir: target.to_string_lossy().to_string(),
+    })
+}
+
+/// Full checksum verification of an installed version.
+pub async fn verify_version(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    task_id: &str,
+    version_id: &str,
+) -> Result<VerifyReport> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let plan = build_plan(app, settings, client, task_id, version_id, cancel).await?;
+    let mut broken = Vec::new();
+    let mut checked = 0u64;
+    for item in &plan.items {
+        let Some(expected) = &item.sha1 else {
+            continue;
+        };
+        checked += 1;
+        if !item.dest.exists() {
+            broken.push(item.dest.to_string_lossy().to_string());
+            continue;
+        }
+        let actual = crate::mc::download::sha1_of_file(&item.dest).await?;
+        if &actual != expected {
+            broken.push(item.dest.to_string_lossy().to_string());
+        }
+    }
+    Ok(VerifyReport { checked, broken })
+}
+
+fn dir_size(path: &Path, budget: &mut u32) -> u64 {
+    if *budget == 0 {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0;
+    for entry in entries.flatten() {
+        *budget = budget.saturating_sub(1);
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            total += dir_size(&entry.path(), budget);
+        } else {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+pub fn installed_versions(mc_root: &Path) -> Vec<InstalledVersion> {
+    let versions_root = mc_root.join("versions");
+    let Ok(entries) = std::fs::read_dir(&versions_root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(id) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let json_path = path.join(format!("{id}.json"));
+        if !json_path.exists() {
+            continue;
+        }
+        let Ok(json) = paths::read_json::<VersionJson>(&json_path) else {
+            continue;
+        };
+        let (loader, loader_version) = classify(&id, &json);
+        let mut budget = 4000;
+        let size_bytes = dir_size(&path, &mut budget);
+        let modified_at = std::fs::metadata(&json_path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .map(|time| {
+                let datetime: chrono::DateTime<chrono::Utc> = time.into();
+                datetime.to_rfc3339()
+            });
+        out.push(InstalledVersion {
+            id,
+            kind: json.version_type.clone(),
+            mc_version: json
+                .inherits_from
+                .clone()
+                .or_else(|| Some(json.id.clone())),
+            loader,
+            loader_version,
+            size_bytes,
+            modified_at,
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+fn classify(id: &str, json: &VersionJson) -> (Option<String>, Option<String>) {
+    for (prefix, loader) in [
+        ("fabric-loader-", "fabric"),
+        ("quilt-loader-", "quilt"),
+        ("neoforge-", "neoforge"),
+        ("forge-", "forge"),
+    ] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            let version = rest.split('-').next().map(|s| s.to_string());
+            return (Some(loader.to_string()), version);
+        }
+    }
+    if json.main_class.contains("fabric") {
+        return (Some("fabric".into()), None);
+    }
+    if json.main_class.contains("quilt") {
+        return (Some("quilt".into()), None);
+    }
+    if json.main_class.contains("forge") {
+        return (Some("forge".into()), None);
+    }
+    (None, None)
+}
