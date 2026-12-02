@@ -102,6 +102,7 @@ export const api = {
   deleteVersion: (versionId: string) => call<void>("delete_version", { versionId }),
   launchGame: (profileId: string | null, serverAddress?: string | null) =>
     call<number>("launch_game", { profileId, serverAddress: serverAddress ?? null }),
+  launchQuick: (versionId: string) => call<number>("launch_quick", { versionId }),
   stopGame: () => call<void>("stop_game"),
   gameStatus: () => call<GameStatus>("game_status"),
   cancelTask: (taskId: string) => call<void>("cancel_task", { taskId }),

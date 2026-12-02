@@ -554,17 +554,16 @@ pub async fn install_game(
             let loader_version = loader_version.clone().ok_or_else(|| {
                 AppError::msg("Choose a loader version before installing")
             })?;
-            let required = java::required_major(&version_id);
+            let required = java::required_major_for(&app, &settings, &state.http, &version_id).await;
             let detected = java::detect(&app, &settings, None).await;
             let java_path = detected
                 .iter()
-                .find(|info| info.major >= required.min(8))
+                .find(|info| info.major == required || (required >= 16 && info.major > required))
                 .map(|info| PathBuf::from(&info.path))
-                .or_else(|| detected.first().map(|info| PathBuf::from(&info.path)))
                 .ok_or_else(|| {
-                    AppError::msg(
-                        "Installing this loader needs Java on this computer. Install a runtime in Settings -> Java first.",
-                    )
+                    AppError::msg(format!(
+                        "Installing this loader needs Java {required}. Install a matching runtime in Settings -> Java first."
+                    ))
                 })?;
             loaders::install_loader(
                 &app,
@@ -671,6 +670,11 @@ pub async fn launch_game(
 }
 
 #[tauri::command]
+pub async fn launch_quick(app: AppHandle, state: State<'_, AppState>, version_id: String) -> Result<u32> {
+    launch::launch_quick(&app, &state, &version_id).await
+}
+
+#[tauri::command]
 pub async fn stop_game(state: State<'_, AppState>) -> Result<()> {
     let mut guard = state.child.lock().await;
     if let Some(child) = guard.as_mut() {
@@ -731,8 +735,13 @@ pub async fn install_java(
 }
 
 #[tauri::command]
-pub fn java_requirement(mc_version: String) -> u32 {
-    java::required_major(&mc_version)
+pub async fn java_requirement(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mc_version: String,
+) -> u32 {
+    let settings = state.settings_snapshot();
+    java::required_major_for(&app, &settings, &state.http, &mc_version).await
 }
 
 // ---------------------------------------------------------------------------
@@ -752,9 +761,10 @@ fn profile_by_id(state: &AppState, profile_id: &str) -> Result<Profile> {
 fn content_dir(app: &AppHandle, settings: &Settings, profile: &Profile, kind: &str) -> Result<PathBuf> {
     let game_dir = profiles::game_dir(app, settings, profile)?;
     let dir = match kind {
+        "mods" => mods::mods_dir(&game_dir),
         "resourcepacks" => mods::resourcepacks_dir(&game_dir),
         "shaderpacks" => mods::shaderpacks_dir(&game_dir),
-        _ => mods::mods_dir(&game_dir),
+        _ => return Err(AppError::msg("Unknown content kind")),
     };
     Ok(dir)
 }
@@ -811,6 +821,11 @@ pub fn import_content(
 ) -> Result<Vec<String>> {
     let settings = state.settings_snapshot();
     let profile = profile_by_id(&state, &profile_id)?;
+    if kind == "mods" && profile.loader == "vanilla" {
+        return Err(AppError::msg(
+            "Mods need a mod loader. Create a Fabric, Quilt, Forge or NeoForge profile first.",
+        ));
+    }
     let dir = content_dir(&app, &settings, &profile, &kind)?;
     mods::import_files(&dir, &sources)
 }
@@ -869,6 +884,11 @@ pub async fn modrinth_install(
 ) -> Result<InstalledFromModrinth> {
     let settings = state.settings_snapshot();
     let profile = profile_by_id(&state, &profile_id)?;
+    if kind == "mods" && profile.loader == "vanilla" {
+        return Err(AppError::msg(
+            "Mods need a mod loader. Create a Fabric, Quilt, Forge or NeoForge profile first.",
+        ));
+    }
     let target = content_dir(&app, &settings, &profile, &kind)?;
     paths::ensure_dir(&target)?;
     let task_id = format!("modrinth-{project_id}");

@@ -388,11 +388,6 @@ pub async fn launch(
     profile_id: Option<&str>,
     server_address: Option<&str>,
 ) -> Result<u32> {
-    if state.is_game_running() {
-        return Err(AppError::msg("Minecraft is already running"));
-    }
-
-    let settings = state.settings_snapshot();
     let profile = match profile_id {
         Some(id) => {
             let store = lock(&state.profiles);
@@ -407,7 +402,44 @@ pub async fn launch(
             .active_profile()
             .ok_or_else(|| AppError::msg("Create a profile before launching"))?,
     };
+    launch_profile(app, state, profile, server_address).await
+}
 
+/// Launches a selected version without creating or changing a saved profile.
+pub async fn launch_quick(app: &AppHandle, state: &AppState, version_id: &str) -> Result<u32> {
+    if version_id.is_empty()
+        || version_id.len() > 160
+        || !version_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(AppError::msg("The Minecraft version id is invalid"));
+    }
+    let mc_version = crate::java::parse_mc_version(version_id)
+        .map(|(major, minor, patch)| format!("{major}.{minor}.{patch}"))
+        .unwrap_or_else(|| version_id.to_string());
+    let profile = Profile {
+        id: "quick-launch".into(),
+        name: "Quick play".into(),
+        mc_version,
+        loader: "vanilla".into(),
+        installed_version: Some(version_id.to_string()),
+        isolated: false,
+        ..Default::default()
+    };
+    launch_profile(app, state, profile, None).await
+}
+
+async fn launch_profile(
+    app: &AppHandle,
+    state: &AppState,
+    profile: Profile,
+    server_address: Option<&str>,
+) -> Result<u32> {
+    if state.is_game_running() {
+        return Err(AppError::msg("Minecraft is already running"));
+    }
+    let settings = state.settings_snapshot();
     let version_id = profile
         .installed_version
         .clone()
@@ -453,12 +485,16 @@ pub async fn launch(
         None
     };
 
-    // Java runtime.
-    let required = crate::java::required_major(&profile.mc_version);
-    let java_path = resolve_java(app, &settings, &profile, required).await?;
-
     let chain = install::resolve_chain(app, &settings, &state.http, &version_id).await?;
     let version = version_json::resolve(&chain);
+
+    // Prefer the exact Java major published in Mojang's version metadata.
+    let required = version
+        .java_version
+        .as_ref()
+        .and_then(|java| java.major_version)
+        .unwrap_or_else(|| crate::java::required_major(&profile.mc_version));
+    let java_path = resolve_java(app, &settings, &profile, required).await?;
 
     let game_dir = crate::profiles::game_dir(app, &settings, &profile)?;
     paths::ensure_dir(&game_dir)?;
@@ -610,14 +646,19 @@ pub async fn launch(
         serde_json::json!({ "state": "running", "pid": pid }),
     );
 
-    // Remember when the profile was last played.
-    {
+    // Remember when a saved profile was last played; quick launches stay ephemeral.
+    let saved_profile = {
         let mut store = lock(&state.profiles);
         if let Some(existing) = store.profiles.iter_mut().find(|p| p.id == profile.id) {
             existing.last_played = Some(chrono::Utc::now().to_rfc3339());
+            true
+        } else {
+            false
         }
+    };
+    if saved_profile {
+        let _ = state.save_profiles(app);
     }
-    let _ = state.save_profiles(app);
 
     Ok(pid)
 }
@@ -666,6 +707,13 @@ async fn resolve_java(
             candidate
         };
         if candidate.exists() {
+            let info = crate::java::probe(&candidate).await?;
+            if info.major < required {
+                return Err(AppError::msg(format!(
+                    "Java {} is selected, but this Minecraft version needs Java {required} or newer.",
+                    info.major
+                )));
+            }
             return Ok(candidate);
         }
         return Err(AppError::msg(format!(

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, IconButton } from "../components/Button";
+import { Button } from "../components/Button";
 import { ElybyLoginButton } from "../components/ElybyLogin";
 import { TextField } from "../components/Field";
 import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import { Chip, Empty, Panel } from "../components/Panel";
-import { errorMessage, shortenUuid } from "../lib/format";
+import { errorMessage } from "../lib/format";
 import { api, isDesktop } from "../lib/ipc";
 import { useStore } from "../state/store";
 import type { DeviceCode } from "../lib/types";
@@ -28,11 +28,26 @@ export function AccountsPage() {
   const [device, setDevice] = useState<DeviceCode | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [clientId, setClientId] = useState(settings?.msClientId ?? "");
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(activeAccountId);
   const flow = useRef(0);
+  const observedActiveAccountId = useRef(activeAccountId);
+  const selectedAccount = accounts.find((account) => account.id === selectedAccountId) ?? accounts[0] ?? null;
 
   useEffect(() => {
     setClientId(settings?.msClientId ?? "");
   }, [settings?.msClientId]);
+
+  useEffect(() => {
+    if (activeAccountId !== observedActiveAccountId.current) {
+      observedActiveAccountId.current = activeAccountId;
+      if (activeAccountId && accounts.some((account) => account.id === activeAccountId)) {
+        setSelectedAccountId(activeAccountId);
+      }
+    }
+    setSelectedAccountId((current) =>
+      accounts.some((account) => account.id === current) ? current : accounts[0]?.id ?? null,
+    );
+  }, [accounts, activeAccountId]);
 
   async function addOffline() {
     try {
@@ -158,63 +173,108 @@ export function AccountsPage() {
       {accounts.length === 0 ? (
         <Empty title={t("accounts.title")} hint={t("accounts.subtitle")} />
       ) : (
-        <div className="list">
-          {accounts.map((account) => (
-            <div
-              key={account.id}
-              className={`row${account.id === activeAccountId ? " row--active" : ""}`}
-            >
-              <div className="avatar" style={{ width: 38, height: 38 }}>
-                {account.avatar && account.avatar.startsWith("#") ? (
-                  <span className="avatar__initial" style={{ background: account.avatar }}>
+        <div className="account-manager">
+          <div className="account-manager__list">
+            <div className="account-manager__list-head">
+              <span>{t("accounts.title")}</span>
+              <Chip>{accounts.length}</Chip>
+            </div>
+            {accounts.map((account) => (
+              <button
+                key={account.id}
+                type="button"
+                aria-pressed={account.id === selectedAccount?.id}
+                className={`account-choice${account.id === selectedAccount?.id ? " is-selected" : ""}`}
+                onClick={() => setSelectedAccountId(account.id)}
+              >
+                <span className="avatar account-choice__avatar">
+                  <span
+                    className="avatar__initial"
+                    style={account.avatar?.startsWith("#") ? { background: account.avatar } : undefined}
+                  >
                     {account.name.slice(0, 1).toUpperCase()}
                   </span>
-                ) : (
-                  <span className="avatar__initial">{account.name.slice(0, 1).toUpperCase()}</span>
-                )}
-              </div>
-              <div className="row__body">
-                <div className="row__title">
-                  {account.name}
-                  <Chip tone={account.kind === "offline" ? "muted" : "hot"}>
+                </span>
+                <span className="account-choice__text">
+                  <strong>{account.name}</strong>
+                  <small>
                     {account.kind === "microsoft"
                       ? t("accounts.microsoft")
                       : account.kind === "elyby"
                         ? t("accounts.elyby")
                         : t("accounts.offline")}
-                  </Chip>
-                  {account.id === activeAccountId && <Chip>{t("accounts.select")}</Chip>}
-                  {account.kind === "microsoft" && account.ownsMinecraft === false && (
-                    <Chip tone="muted">{t("accounts.noOwnership")}</Chip>
+                  </small>
+                </span>
+                {account.id === activeAccountId && <span className="account-choice__active">●</span>}
+              </button>
+            ))}
+          </div>
+
+          <div className="account-manager__detail">
+            {selectedAccount && (
+              <>
+                <div className="account-detail__identity">
+                  <span className="avatar account-detail__avatar">
+                    <span
+                      className="avatar__initial"
+                      style={selectedAccount.avatar?.startsWith("#") ? { background: selectedAccount.avatar } : undefined}
+                    >
+                      {selectedAccount.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  </span>
+                  <div className="account-detail__name">
+                    <h2>{selectedAccount.name}</h2>
+                    <Chip tone={selectedAccount.kind === "offline" ? "muted" : "hot"}>
+                      {selectedAccount.kind === "microsoft"
+                        ? t("accounts.microsoft")
+                        : selectedAccount.kind === "elyby"
+                          ? t("accounts.elyby")
+                          : t("accounts.offline")}
+                    </Chip>
+                    {selectedAccount.id === activeAccountId && <Chip>{t("accounts.select")}</Chip>}
+                  </div>
+                </div>
+
+                <div className="account-detail__facts">
+                  <div>
+                    <span>UUID</span>
+                    <code>{selectedAccount.uuid}</code>
+                  </div>
+                  <div>
+                    <span>{t("common.status")}</span>
+                    <strong>
+                      {selectedAccount.kind === "elyby"
+                        ? t("accounts.elybySignedIn")
+                        : selectedAccount.kind === "microsoft"
+                          ? selectedAccount.signedIn
+                            ? t("accounts.ownsMc")
+                            : t("accounts.noOwnership")
+                          : t("accounts.offline")}
+                    </strong>
+                  </div>
+                  {selectedAccount.kind === "microsoft" && selectedAccount.ownsMinecraft === false && (
+                    <div className="account-detail__warning">{t("accounts.noOwnership")}</div>
                   )}
                 </div>
-                <div className="row__meta">
-                  {shortenUuid(account.uuid)} · {account.kind === "elyby"
-                    ? t("accounts.elybySignedIn")
-                    : account.signedIn
-                      ? t("accounts.ownsMc")
-                      : "—"}
+
+                <div className="account-detail__actions">
+                  {selectedAccount.id !== activeAccountId && (
+                    <Button size="sm" variant="primary" icon="check" onClick={() => void setActiveAccount(selectedAccount.id)}>
+                      {t("accounts.select")}
+                    </Button>
+                  )}
+                  {(selectedAccount.kind === "microsoft" || selectedAccount.kind === "elyby") && (
+                    <Button size="sm" variant="ghost" icon="refresh" onClick={() => void refresh(selectedAccount.id)}>
+                      {t("accounts.refresh")}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="danger" icon="trash" onClick={() => void remove(selectedAccount.id, selectedAccount.name)}>
+                    {t("accounts.remove")}
+                  </Button>
                 </div>
-              </div>
-              <div className="row__actions">
-                {(account.kind === "microsoft" || account.kind === "elyby") && (
-                  <Button size="sm" variant="ghost" icon="refresh" onClick={() => void refresh(account.id)}>
-                    {t("accounts.refresh")}
-                  </Button>
-                )}
-                {account.id !== activeAccountId && (
-                  <Button size="sm" variant="ghost" onClick={() => void setActiveAccount(account.id)}>
-                    {t("accounts.select")}
-                  </Button>
-                )}
-                <IconButton
-                  name="trash"
-                  label={t("accounts.remove")}
-                  onClick={() => void remove(account.id, account.name)}
-                />
-              </div>
-            </div>
-          ))}
+              </>
+            )}
+          </div>
         </div>
       )}
 

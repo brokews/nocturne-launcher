@@ -580,6 +580,14 @@ pub fn installed_versions(mc_root: &Path) -> Vec<InstalledVersion> {
 }
 
 fn classify(id: &str, json: &VersionJson) -> (Option<String>, Option<String>) {
+    if id.to_ascii_lowercase().contains("optifine")
+        || json
+            .libraries
+            .iter()
+            .any(|library| library.name.to_ascii_lowercase().contains("optifine"))
+    {
+        return (Some("optifine".into()), None);
+    }
     for (prefix, loader) in [
         ("fabric-loader-", "fabric"),
         ("quilt-loader-", "quilt"),

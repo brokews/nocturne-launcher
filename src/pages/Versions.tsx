@@ -248,10 +248,34 @@ export function VersionsPage() {
           <h1 className="page__title">{t("versions.title")}</h1>
           <div className="page__subtitle">{t("versions.subtitle")}</div>
         </div>
-        <Button variant="ghost" icon="refresh" onClick={() => void reloadManifest(true)}>
-          {t("common.refresh")}
-        </Button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button
+            variant="ghost"
+            icon="external"
+            onClick={() =>
+              void api.openExternal("https://optifine.net/downloads").catch((cause) =>
+                notify(errorMessage(cause), "error"),
+              )
+            }
+          >
+            {t("versions.optifine")}
+          </Button>
+          <Button
+            variant="ghost"
+            icon="refresh"
+            onClick={() => {
+              void reloadManifest(true);
+              void reloadInstalled();
+            }}
+          >
+            {t("common.refresh")}
+          </Button>
+        </div>
       </div>
+
+      <Panel className="panel--flat" style={{ marginBottom: 16 }}>
+        <div className="field__hint">{t("versions.optifineHint")}</div>
+      </Panel>
 
       {installTask && (
         <Panel className="panel--flat" style={{ marginBottom: 16 }}>

@@ -33,6 +33,7 @@ const PROJECT_TYPE: Record<ContentKind, "mod" | "resourcepack" | "shader"> = {
 
 export function LibraryPage() {
   const { t, activeProfile, notify, askConfirm, reloadProfiles, setActiveProfile } = useStore();
+  const modsSupported = ["fabric", "quilt", "forge", "neoforge"].includes(activeProfile?.loader ?? "");
   const [mode, setMode] = useState<LibraryMode>("content");
   const [kind, setKind] = useState<ContentKind>("mods");
   const [packCategory, setPackCategory] = useState("all");
@@ -97,6 +98,10 @@ export function LibraryPage() {
 
   async function installMod(projectId: string, title: string) {
     if (!profileId) return;
+    if (kind === "mods" && !modsSupported) {
+      notify(t("library.modsNeedLoader"), "error");
+      return;
+    }
     setInstalling(projectId);
     try {
       const result = await api.modrinthInstall(profileId, projectId, kind);
@@ -200,6 +205,10 @@ export function LibraryPage() {
 
   async function importFiles() {
     if (!profileId) return;
+    if (kind === "mods" && !modsSupported) {
+      notify(t("library.modsNeedLoader"), "error");
+      return;
+    }
     try {
       const files = await pickFiles(kind === "mods" ? ["jar"] : ["zip", "jar"], true);
       if (files.length === 0) return;
@@ -241,7 +250,12 @@ export function LibraryPage() {
             <Button variant="ghost" icon="folder" onClick={() => void api.openPath(kind, activeProfile.id)}>
               {t("library.openFolder")}
             </Button>
-            <Button variant="primary" icon="upload" onClick={() => void importFiles()}>
+            <Button
+              variant="primary"
+              icon="upload"
+              disabled={kind === "mods" && !modsSupported}
+              onClick={() => void importFiles()}
+            >
               {t("library.import")}
             </Button>
           </div>
@@ -273,6 +287,12 @@ export function LibraryPage() {
           />
         )}
       </div>
+
+      {mode === "content" && kind === "mods" && !modsSupported && (
+        <Panel className="panel--flat" style={{ marginBottom: 16 }}>
+          <div className="field__hint">{t("library.modsNeedLoader")}</div>
+        </Panel>
+      )}
 
       {mode === "content" && source === "installed" ? (
         !content || content.items.length === 0 ? (
@@ -371,6 +391,7 @@ export function LibraryPage() {
                       variant="primary"
                       icon="download"
                       loading={installing === hit.projectId}
+                      disabled={mode === "content" && kind === "mods" && !modsSupported}
                       onClick={() =>
                         void (mode === "modpacks"
                           ? installPack(hit)

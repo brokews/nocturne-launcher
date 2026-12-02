@@ -80,6 +80,10 @@ const D: Record<string, Pair> = {
   "home.running": ["Running", "В игре"],
   "home.update": ["Update", "Обновить"],
   "home.changeProfile": ["Change profile", "Сменить профиль"],
+  "home.quickPlay": ["Quick play", "Быстрый запуск"],
+  "home.chooseVersion": ["Minecraft version", "Версия Minecraft"],
+  "home.chooseAccount": ["Account", "Аккаунт"],
+  "home.noAccount": ["Add an account to play", "Добавьте аккаунт для игры"],
   "home.quick": ["Quick access", "Быстрый доступ"],
   "home.chronicle": ["Chronicle", "Хроника"],
   "home.latestRelease": ["Latest release", "Последний релиз"],
@@ -129,6 +133,8 @@ const D: Record<string, Pair> = {
   ],
   "versions.verified": ["{count} files checked, {broken} need repair", "{count} файлов проверено, {broken} требуют восстановления"],
   "versions.installFor": ["Install for profile", "Установить для профиля"],
+  "versions.optifine": ["OptiFine", "OptiFine"],
+  "versions.optifineHint": ["OptiFine uses its official graphical installer. Install the vanilla version first, choose the same Minecraft folder used by NOCTURNE, then run the installer from OptiFine's download page and refresh Installed versions. Detected OptiFine versions can then be launched from Home.", "OptiFine устанавливается официальным графическим установщиком. Сначала установите чистую версию, выберите в установщике ту же папку Minecraft, что использует NOCTURNE, затем обновите список установленных версий. Найденную версию можно запустить с главной страницы."],
   "versions.inProgress": ["Installing {version}", "Установка {version}"],
   "versions.files": ["{count} files", "{count} файлов"],
 
@@ -148,6 +154,7 @@ const D: Record<string, Pair> = {
   "library.import": ["Add file", "Добавить файл"],
   "library.deleteConfirm": ["Remove {name} from this profile?", "Удалить {name} из профиля?"],
   "library.noItems": ["Nothing installed here yet", "Здесь пока ничего нет"],
+  "library.modsNeedLoader": ["Mods only load with Fabric, Quilt, Forge or NeoForge. Switch to a mod-loader profile; resource packs and shaders still work with Vanilla.", "Моды загружаются только с Fabric, Quilt, Forge или NeoForge. Переключитесь на профиль с загрузчиком; ресурс-паки и шейдеры работают и в Vanilla."],
   "library.by": ["by {author}", "автор: {author}"],
   "library.downloads": ["{count} downloads", "{count} загрузок"],
   "library.openFolder": ["Open folder", "Открыть папку"],
@@ -431,7 +438,7 @@ const D: Record<string, Pair> = {
   "toast.backgroundReset": ["Background reset", "Фон сброшен"],
   "toast.skinImported": ["Skin imported", "Скин загружен"],
   "toast.noJava": ["No suitable Java found", "Подходящая Java не найдена"],
-  "toast.javaInstalled": ["Java {major} is installed and selected for this profile", "Java {major} установлена и выбрана для этого профиля"],
+  "toast.javaInstalled": ["Java {major} is installed and selected for the launcher", "Java {major} установлена и выбрана для лаунчера"],
 };
 
 const LOWER: Record<string, string> = {

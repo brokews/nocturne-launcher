@@ -63,6 +63,7 @@ pub fn run() {
             commands::repair_game,
             commands::delete_version,
             commands::launch_game,
+            commands::launch_quick,
             commands::stop_game,
             commands::game_status,
             commands::cancel_task,

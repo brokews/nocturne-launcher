@@ -236,9 +236,28 @@ pub fn required_major(mc_version: &str) -> u32 {
                 8
             }
         }
+        Some((major, ..)) if major >= 26 => 25,
         Some((major, ..)) if major >= 2 => 21,
         _ => 17,
     }
+}
+
+/// Uses Mojang's version metadata when available, retaining a version-based
+/// fallback for custom profiles and offline launches.
+pub async fn required_major_for(
+    app: &AppHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    mc_version: &str,
+) -> u32 {
+    let fallback = required_major(mc_version);
+    let Ok(chain) = crate::mc::install::resolve_chain(app, settings, client, mc_version).await else {
+        return fallback;
+    };
+    crate::mc::version_json::resolve(&chain)
+        .java_version
+        .and_then(|java| java.major_version)
+        .unwrap_or(fallback)
 }
 
 /// Installs the official Mojang runtime for the requested Java major version
@@ -269,6 +288,7 @@ pub async fn install_runtime(
         16 => "java-runtime-alpha",
         17 => "java-runtime-gamma",
         21 => "java-runtime-delta",
+        25 => "java-runtime-epsilon",
         _ => "",
     };
 
@@ -350,4 +370,18 @@ pub async fn install_runtime(
         ));
     }
     Ok(java)
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::required_major;
+
+    #[test]
+    fn chooses_java_from_minecraft_generation() {
+        assert_eq!(required_major("1.21.11"), 21);
+        assert_eq!(required_major("1.20.4"), 17);
+        assert_eq!(required_major("26.1"), 25);
+    }
 }

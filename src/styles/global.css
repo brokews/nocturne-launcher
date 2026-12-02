@@ -2344,3 +2344,224 @@ h4 {
   background: var(--silver-300);
   box-shadow: none;
 }
+
+
+
+.home-selectors {
+  display: grid;
+  grid-template-columns: minmax(145px, 1fr) minmax(170px, 1.2fr);
+  align-items: end;
+  gap: 8px;
+  width: min(480px, 100%);
+}
+
+.home-selectors .field__label {
+  font-size: 9px;
+}
+
+.home-selectors .select {
+  padding: 7px 28px 7px 9px;
+  font-size: 11px;
+}
+
+.home-last-played {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--silver-500);
+  font-size: 10px;
+}
+
+.home-last-played strong {
+  color: var(--silver-300);
+  font-weight: 500;
+}
+
+.account-manager {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.8fr) minmax(0, 1.4fr);
+  gap: 14px;
+  min-height: 280px;
+}
+
+.account-manager__list,
+.account-manager__detail {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(14, 11, 20, 0.64);
+  padding: 12px;
+}
+
+.account-manager__list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 10px;
+  color: var(--silver-300);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.account-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+.account-choice:hover,
+.account-choice.is-selected {
+  border-color: var(--line-strong);
+  background: rgba(207, 200, 215, 0.06);
+}
+
+.account-choice.is-selected {
+  border-color: rgba(201, 69, 95, 0.38);
+  background: rgba(69, 16, 29, 0.3);
+}
+
+.account-choice__avatar {
+  width: 38px;
+  height: 38px;
+}
+
+.account-choice__avatar .avatar__initial {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+}
+
+.account-choice__text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.account-choice__text strong {
+  overflow: hidden;
+  color: var(--silver-100);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-choice__text small {
+  color: var(--silver-500);
+  font-size: 10px;
+}
+
+.account-choice__active {
+  color: var(--wine-300);
+  font-size: 10px;
+}
+
+.account-manager__detail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+  padding: 22px;
+}
+
+.account-detail__identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.account-detail__avatar {
+  width: 58px;
+  height: 58px;
+}
+
+.account-detail__avatar .avatar__initial {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.account-detail__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.account-detail__name h2 {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--silver-50);
+  font-size: 21px;
+  text-overflow: ellipsis;
+}
+
+.account-detail__facts {
+  display: grid;
+  gap: 10px;
+}
+
+.account-detail__facts > div:not(.account-detail__warning) {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.35fr) minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-detail__facts span {
+  color: var(--silver-500);
+  font-size: 11px;
+}
+
+.account-detail__facts code,
+.account-detail__facts strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--silver-200);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.account-detail__facts strong {
+  font-family: var(--font-ui);
+}
+
+.account-detail__warning {
+  color: #e6d3a9;
+  font-size: 11px;
+}
+
+.account-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .account-manager {
+    grid-template-columns: 1fr;
+  }
+
+  .account-manager__detail {
+    min-height: 240px;
+  }
+
+  .home-selectors {
+    width: 100%;
+  }
+}
