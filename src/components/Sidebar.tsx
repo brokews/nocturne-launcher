@@ -7,6 +7,7 @@ export type PageId =
   | "home"
   | "versions"
   | "library"
+  | "servers"
   | "profiles"
   | "skins"
   | "accounts"
@@ -18,6 +19,7 @@ const ITEMS: { id: PageId; icon: IconName; key: string }[] = [
   { id: "home", icon: "home", key: "nav.home" },
   { id: "versions", icon: "layers", key: "nav.versions" },
   { id: "library", icon: "book", key: "nav.library" },
+  { id: "servers", icon: "server", key: "nav.servers" },
   { id: "profiles", icon: "users", key: "nav.profiles" },
   { id: "skins", icon: "shirt", key: "nav.skins" },
   { id: "accounts", icon: "user", key: "nav.accounts" },
@@ -77,20 +79,7 @@ export function Sidebar({
           }}
           title={activeAccount ? activeAccount.name : t("accounts.addOffline")}
         >
-          <span className="avatar" style={{ width: 34, height: 34 }}>
-            {activeAccount?.avatar && activeAccount.avatar.startsWith("#") ? (
-              <span
-                className="avatar__initial"
-                style={{ background: activeAccount.avatar, width: "100%", height: "100%", display: "grid", placeItems: "center" }}
-              >
-                {activeAccount.name.slice(0, 1).toUpperCase()}
-              </span>
-            ) : (
-              <span className="avatar__initial">
-                {activeAccount ? activeAccount.name.slice(0, 1).toUpperCase() : "?"}
-              </span>
-            )}
-          </span>
+          <Icon name="user" size={18} />
           <span style={{ minWidth: 0 }}>
             <span className="account-chip__name" style={{ display: "block" }}>
               {activeAccount ? activeAccount.name : t("accounts.addOffline")}
@@ -99,7 +88,9 @@ export function Sidebar({
               {activeAccount
                 ? activeAccount.kind === "microsoft"
                   ? t("accounts.microsoft")
-                  : t("accounts.offline")
+                  : activeAccount.kind === "elyby"
+                    ? t("accounts.elyby")
+                    : t("accounts.offline")
                 : "—"}
             </span>
           </span>

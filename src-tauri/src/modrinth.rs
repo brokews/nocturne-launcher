@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -177,6 +178,51 @@ pub async fn search(
         )));
     }
     let mut parsed: SearchResponse = response.json().await?;
+    // Project facets only describe broad support; verify that each mod has a
+    // downloadable version for the selected game version and loader.
+    if project_type == "mod" {
+        if let Some(version) = mc_version.filter(|value| !value.trim().is_empty()) {
+            let Some(loader) = loader
+                .filter(|value| !value.trim().is_empty() && *value != "vanilla")
+            else {
+                parsed.hits.clear();
+                parsed.total_hits = 0;
+                return Ok(parsed);
+            };
+            let checks = stream::iter(parsed.hits.into_iter().map(|hit| {
+                let client = client.clone();
+                let version = version.to_string();
+                let loader = loader.to_string();
+                async move {
+                    let compatible = versions(
+                        &client,
+                        &hit.project_id,
+                        Some(version.as_str()),
+                        Some(loader.as_str()),
+                    )
+                    .await
+                    .map(|versions| {
+                        versions.iter().any(|candidate| {
+                            has_compatible_file(
+                                candidate,
+                                Some(version.as_str()),
+                                Some(loader.as_str()),
+                            )
+                        })
+                    })
+                    .unwrap_or(false);
+                    (hit, compatible)
+                }
+            }))
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+            parsed.hits = checks
+                .into_iter()
+                .filter_map(|(hit, compatible)| compatible.then_some(hit))
+                .collect();
+        }
+    }
     // Modrinth omits gallery entries in search results for some types.
     for hit in &mut parsed.hits {
         hit.gallery.retain(|url| !url.is_empty());
@@ -235,8 +281,27 @@ fn primary_file(version: &ModrinthVersion) -> Option<&ModrinthFile> {
     version
         .files
         .iter()
-        .find(|file| file.primary)
-        .or_else(|| version.files.first())
+        .find(|file| file.primary && !file.url.trim().is_empty())
+        .or_else(|| version.files.iter().find(|file| !file.url.trim().is_empty()))
+}
+
+fn has_compatible_file(
+    version: &ModrinthVersion,
+    mc_version: Option<&str>,
+    loader: Option<&str>,
+) -> bool {
+    let game_matches = mc_version.map_or(true, |selected| {
+        version.game_versions.iter().any(|value| value == selected)
+    });
+    let loader_matches = loader.map_or(true, |selected| {
+        version
+            .loaders
+            .iter()
+            .any(|value| value.eq_ignore_ascii_case(selected))
+    });
+    game_matches
+        && loader_matches
+        && version.files.iter().any(|file| !file.url.trim().is_empty())
 }
 
 async fn best_version(
@@ -246,10 +311,13 @@ async fn best_version(
     loader: Option<&str>,
 ) -> Result<Option<ModrinthVersion>> {
     let list = versions(client, project_id, mc_version, loader).await?;
+    let compatible_loader = loader.filter(|value| *value != "vanilla");
     for version in &list {
-        if let Some(file) = primary_file(version) {
-            if !file.url.is_empty() {
-                return Ok(Some(version.clone()));
+        if has_compatible_file(version, mc_version, compatible_loader) {
+            if let Some(file) = primary_file(version) {
+                if !file.url.is_empty() {
+                    return Ok(Some(version.clone()));
+                }
             }
         }
     }
@@ -765,9 +833,27 @@ pub async fn install_pack(request: PackInstallRequest<'_>) -> Result<InstalledMo
 }
 
 #[cfg(test)]
-mod modpack_tests {
-    use super::safe_pack_path;
+mod modrinth_tests {
+    use super::{has_compatible_file, safe_pack_path, ModrinthFile, ModrinthVersion};
     use std::path::Path;
+
+    #[test]
+    fn verifies_actual_game_loader_and_file_compatibility() {
+        let version = ModrinthVersion {
+            game_versions: vec!["1.16.5".into()],
+            loaders: vec!["fabric".into()],
+            files: vec![ModrinthFile {
+                url: "https://cdn.modrinth.com/sodium.jar".into(),
+                filename: "sodium.jar".into(),
+                primary: true,
+                ..ModrinthFile::default()
+            }],
+            ..ModrinthVersion::default()
+        };
+        assert!(has_compatible_file(&version, Some("1.16.5"), Some("fabric")));
+        assert!(!has_compatible_file(&version, Some("1.20.1"), Some("fabric")));
+        assert!(!has_compatible_file(&version, Some("1.16.5"), Some("forge")));
+    }
 
     #[test]
     fn accepts_nested_relative_modpack_paths() {

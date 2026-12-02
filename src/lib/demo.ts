@@ -7,7 +7,7 @@ import type { Bootstrap, Profile, Settings, VersionManifest } from "./types";
 const now = new Date().toISOString();
 
 export const demoSettings: Settings = {
-  schema: 1,
+  schema: 2,
   language: "auto",
   launchWithWindows: false,
   minimizeOnLaunch: true,
@@ -27,10 +27,9 @@ export const demoSettings: Settings = {
   msClientId: null,
   updaterManifestUrl: null,
   appearance: {
-    theme: "nocturne",
+    theme: "dark",
     background: { kind: "builtin", path: null, fit: "cover", dim: 42, blur: 0, scale: 1 },
     effects: { particles: true, fog: true, glow: true, animations: true, intensity: 0.8 },
-    uiScale: 1,
   },
   sounds: { enabled: true, volume: 0.45 },
   backups: { enabled: true, dir: null, keep: 5, onLaunch: false, intervalHours: 24, includeSaves: true },

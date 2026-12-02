@@ -30,8 +30,13 @@ export function StatusBar() {
       )}
       {activeAccount && (
         <span className="statusbar__item">
-          {activeAccount.name}
-          {activeAccount.kind === "offline" ? ` (${t("accounts.offline")})` : ""}
+          {activeAccount.name} · {t(
+            activeAccount.kind === "microsoft"
+              ? "accounts.microsoft"
+              : activeAccount.kind === "elyby"
+                ? "accounts.elyby"
+                : "accounts.offline",
+          )}
         </span>
       )}
       {settings && (

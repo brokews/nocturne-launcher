@@ -342,6 +342,27 @@ pub fn add_offline_account(app: AppHandle, state: State<'_, AppState>, name: Str
 }
 
 #[tauri::command]
+pub async fn add_elyby_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+    totp: String,
+) -> Result<AccountView> {
+    let account = crate::elyby::login(&state.http, &username, &password, &totp).await?;
+    {
+        let mut store = lock(&state.accounts);
+        store.accounts.retain(|existing| {
+            !(existing.kind == "elyby" && existing.uuid.eq_ignore_ascii_case(&account.uuid))
+        });
+        store.active = Some(account.id.clone());
+        store.accounts.push(account.clone());
+    }
+    state.save_accounts(&app)?;
+    Ok(account.view())
+}
+
+#[tauri::command]
 pub fn delete_account(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
     {
         let mut store = lock(&state.accounts);
@@ -430,7 +451,9 @@ pub async fn complete_microsoft_login(
 
     {
         let mut store = lock(&state.accounts);
-        store.accounts.retain(|a| a.uuid != account.uuid);
+        store.accounts.retain(|existing| {
+            !(existing.kind == "microsoft" && existing.uuid.eq_ignore_ascii_case(&account.uuid))
+        });
         store.active = Some(account.id.clone());
         store.accounts.push(account.clone());
     }
@@ -454,7 +477,11 @@ pub async fn refresh_account(
             .cloned()
             .ok_or_else(|| AppError::msg("That account no longer exists"))?
     };
-    accounts::ensure_valid(&state.http, &settings.ms_client_id, &mut account).await?;
+    if account.kind == "elyby" {
+        crate::elyby::refresh(&state.http, &mut account).await?;
+    } else {
+        accounts::ensure_valid(&state.http, &settings.ms_client_id, &mut account).await?;
+    }
     {
         let mut store = lock(&state.accounts);
         if let Some(existing) = store.accounts.iter_mut().find(|a| a.id == account.id) {
@@ -632,8 +659,15 @@ pub async fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
     profile_id: Option<String>,
+    server_address: Option<String>,
 ) -> Result<u32> {
-    launch::launch(&app, &state, profile_id.as_deref()).await
+    launch::launch(
+        &app,
+        &state,
+        profile_id.as_deref(),
+        server_address.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]

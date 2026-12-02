@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { useState } from "react";
 import markUrl from "../assets/branding/nocturne-mark.svg";
 import { Backdrop } from "./components/Backdrop";
@@ -16,6 +15,7 @@ import { LibraryPage } from "./pages/Library";
 import { LogsPage } from "./pages/Logs";
 import { ProfilesPage } from "./pages/Profiles";
 import { SettingsPage } from "./pages/Settings";
+import { ServersPage } from "./pages/Servers";
 import { SkinsPage } from "./pages/Skins";
 import { VersionsPage } from "./pages/Versions";
 import { useStore } from "./state/store";
@@ -25,8 +25,7 @@ export default function App() {
   const [page, setPage] = useState<PageId>("home");
 
   const animations = settings ? settings.appearance.effects.animations && !settings.reducedEffects : false;
-  const uiScale = settings?.appearance.uiScale ?? 1;
-  const theme = settings?.appearance.theme ?? "nocturne";
+  const theme = settings?.appearance.theme ?? "dark";
 
   const renderPage = () => {
     switch (page) {
@@ -36,6 +35,8 @@ export default function App() {
         return <VersionsPage />;
       case "library":
         return <LibraryPage />;
+      case "servers":
+        return <ServersPage />;
       case "profiles":
         return <ProfilesPage />;
       case "skins":
@@ -71,7 +72,6 @@ export default function App() {
             alt=""
             width={64}
             height={64}
-            style={{ filter: "drop-shadow(0 0 18px rgba(168,44,70,0.55))" }}
           />
           <div
             style={{
@@ -117,19 +117,10 @@ export default function App() {
       <TitleBar />
       <div className="body">
         <Sidebar page={page} onNavigate={setPage} />
-        <main className={`main${page === "home" ? " main--home" : ""}`} style={{ zoom: uiScale }}>
-          {animations ? (
-            <motion.div
-              key={page}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.32, ease: [0.22, 0.9, 0.24, 1] }}
-            >
-              {renderPage()}
-            </motion.div>
-          ) : (
-            renderPage()
-          )}
+        <main className={`main${page === "home" ? " main--home" : ""}`}>
+          <div key={page} className={animations ? "page-transition" : undefined}>
+            {renderPage()}
+          </div>
         </main>
       </div>
       <StatusBar />

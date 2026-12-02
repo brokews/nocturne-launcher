@@ -19,7 +19,6 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     game,
     manifest,
     system,
-    liveLog,
     notify,
     askConfirm,
     refreshGame,
@@ -171,7 +170,9 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
   const accountKind = activeAccount
     ? activeAccount.kind === "microsoft"
       ? t("accounts.microsoft")
-      : t("accounts.offline")
+      : activeAccount.kind === "elyby"
+        ? t("accounts.elyby")
+        : t("accounts.offline")
     : t("common.none");
 
   return (
@@ -202,20 +203,6 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
         <div className="hero__main">
           <div className="hero__top">
             <div className="profile-line">
-              <div className="avatar">
-                {activeAccount?.avatar && activeAccount.avatar.startsWith("#") ? (
-                  <span
-                    className="avatar__initial"
-                    style={{ background: activeAccount.avatar }}
-                  >
-                    {activeAccount.name.slice(0, 1).toUpperCase()}
-                  </span>
-                ) : (
-                  <span className="avatar__initial">
-                    {activeAccount ? activeAccount.name.slice(0, 1).toUpperCase() : "?"}
-                  </span>
-                )}
-              </div>
               <div style={{ minWidth: 0 }}>
                 <div className="profile-line__name">
                   {activeAccount ? activeAccount.name : t("accounts.subtitle")}
@@ -383,26 +370,6 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
               <span className="stat-row__value">
                 {javaMajor ? `Java ${javaMajor}` : "—"}
               </span>
-            </div>
-          </Panel>
-
-          <Panel
-            title={t("home.recentLog")}
-            actions={
-              <Button size="sm" variant="ghost" onClick={() => onNavigate("logs")}>
-                {t("common.open")}
-              </Button>
-            }
-          >
-            <div
-              className="log-view"
-              style={{ height: 72, fontSize: 10.5, padding: "8px 10px" }}
-            >
-              {liveLog.length === 0 ? (
-                <span style={{ color: "var(--silver-600)" }}>{t("home.noLog")}</span>
-              ) : (
-                liveLog.slice(-8).join("\n")
-              )}
             </div>
           </Panel>
         </div>

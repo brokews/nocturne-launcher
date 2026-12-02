@@ -224,8 +224,8 @@ export function SettingsPage() {
               value={appearance.theme}
               onChange={(theme) => patchAppearance({ theme })}
               options={[
-                { value: "nocturne", label: t("settings.theme.nocturne") },
                 { value: "dark", label: t("settings.theme.dark") },
+                { value: "nocturne", label: t("settings.theme.nocturne") },
                 { value: "silver", label: t("settings.theme.silver") },
                 { value: "bloodmoon", label: t("settings.theme.bloodmoon") },
                 { value: "frost", label: t("settings.theme.frost") },
@@ -318,14 +318,6 @@ export function SettingsPage() {
                 max={100}
                 suffix="%"
                 onChange={(value) => patchEffects({ intensity: value / 100 })}
-              />
-              <SliderRow
-                title={t("settings.uiScale")}
-                value={Math.round(appearance.uiScale * 100)}
-                min={85}
-                max={125}
-                suffix="%"
-                onChange={(value) => patchAppearance({ uiScale: value / 100 })}
               />
             </div>
           </Panel>

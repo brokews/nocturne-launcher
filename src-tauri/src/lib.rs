@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod backup;
 pub mod commands;
 pub mod diagnostics;
+pub mod elyby;
 pub mod error;
 pub mod java;
 pub mod logs;
@@ -48,6 +49,7 @@ pub fn run() {
             commands::set_active_profile,
             commands::list_accounts,
             commands::add_offline_account,
+            commands::add_elyby_account,
             commands::delete_account,
             commands::set_active_account,
             commands::begin_microsoft_login,

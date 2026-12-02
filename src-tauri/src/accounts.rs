@@ -28,7 +28,7 @@ const SCOPE: &str = "XboxLive.signin offline_access";
 #[serde(rename_all = "camelCase", default)]
 pub struct Account {
     pub id: String,
-    /// "microsoft" | "offline"
+    /// "microsoft" | "elyby" | "offline"
     pub kind: String,
     pub name: String,
     pub uuid: String,
@@ -37,6 +37,8 @@ pub struct Account {
     pub skin_model: String,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
+    /// Stable Ely.by Yggdrasil client token used when refreshing its session.
+    pub client_token: Option<String>,
     pub xuid: Option<String>,
     /// Unix seconds at which the Minecraft access token expires.
     pub expires_at: Option<i64>,
@@ -57,6 +59,7 @@ impl Default for Account {
             skin_model: "classic".into(),
             access_token: None,
             refresh_token: None,
+            client_token: None,
             xuid: None,
             expires_at: None,
             owns_minecraft: None,

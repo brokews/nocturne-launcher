@@ -40,6 +40,7 @@ pub struct LaunchInput<'a> {
     pub mc_root: &'a Path,
     pub game_dir: &'a Path,
     pub java_path: &'a Path,
+    pub server_address: Option<&'a str>,
 }
 
 fn substitute(template: &str, vars: &HashMap<&str, String>) -> String {
@@ -110,6 +111,39 @@ fn strip_memory_flags(args: &[String]) -> Vec<String> {
         .filter(|arg| !arg.starts_with("-Xmx") && !arg.starts_with("-Xms"))
         .cloned()
         .collect()
+}
+
+fn parse_server_address(address: &str) -> Result<(String, String)> {
+    let mut parts = address.split(':');
+    let host = parts.next().unwrap_or_default();
+    let port = parts.next();
+    if parts.next().is_some() || host.is_empty() || host.len() > 253 || address.trim() != address {
+        return Err(AppError::msg("The server address is invalid"));
+    }
+    let valid_host = host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label.as_bytes()[0].is_ascii_alphanumeric()
+            && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    if !valid_host {
+        return Err(AppError::msg("The server address is invalid"));
+    }
+    let port = match port {
+        Some(value) => {
+            let parsed = value
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or_else(|| AppError::msg("The server port must be between 1 and 65535"))?;
+            parsed.to_string()
+        }
+        None => "25565".to_string(),
+    };
+    Ok((host.to_string(), port))
 }
 
 /// Resolves library metadata into its local Maven-repository path. Fabric and
@@ -328,6 +362,10 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
     for token in split_legacy_arguments(&extra) {
         game_args.push(substitute(&token, &vars));
     }
+    if let Some(address) = input.server_address {
+        let (host, port) = parse_server_address(address)?;
+        game_args.extend(["--server".to_string(), host, "--port".to_string(), port]);
+    }
 
     let mut args = jvm_args;
     args.push(input.version.main_class.clone());
@@ -344,7 +382,12 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
 }
 
 /// Launches the profile's Minecraft and streams its output.
-pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>) -> Result<u32> {
+pub async fn launch(
+    app: &AppHandle,
+    state: &AppState,
+    profile_id: Option<&str>,
+    server_address: Option<&str>,
+) -> Result<u32> {
     if state.is_game_running() {
         return Err(AppError::msg("Minecraft is already running"));
     }
@@ -382,16 +425,20 @@ pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>)
         )));
     }
 
-    // Account: refresh a Microsoft session if needed.
+    // Refresh online account sessions before launching.
     let mut account = state
         .active_account(profile.account_id.as_deref())
         .ok_or_else(|| {
             AppError::msg(
-                "No account selected. Add a Microsoft or offline account on the Accounts page.",
+                "No account selected. Add a Microsoft, Ely.by or offline account on the Accounts page.",
             )
         })?;
-    if account.kind == "microsoft" {
-        crate::accounts::ensure_valid(&state.http, &settings.ms_client_id, &mut account).await?;
+    if account.kind == "microsoft" || account.kind == "elyby" {
+        if account.kind == "elyby" {
+            crate::elyby::refresh(&state.http, &mut account).await?;
+        } else {
+            crate::accounts::ensure_valid(&state.http, &settings.ms_client_id, &mut account).await?;
+        }
         {
             let mut store = lock(&state.accounts);
             if let Some(existing) = store.accounts.iter_mut().find(|a| a.id == account.id) {
@@ -400,6 +447,11 @@ pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>)
         }
         let _ = state.save_accounts(app);
     }
+    let authlib_injector = if account.kind == "elyby" {
+        Some(crate::elyby::ensure_authlib_injector(app, &state.http).await?)
+    } else {
+        None
+    };
 
     // Java runtime.
     let required = crate::java::required_major(&profile.mc_version);
@@ -411,7 +463,7 @@ pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>)
     let game_dir = crate::profiles::game_dir(app, &settings, &profile)?;
     paths::ensure_dir(&game_dir)?;
 
-    let prepared = prepare(LaunchInput {
+    let mut prepared = prepare(LaunchInput {
         settings: &settings,
         profile: &profile,
         account: &account,
@@ -420,7 +472,14 @@ pub async fn launch(app: &AppHandle, state: &AppState, profile_id: Option<&str>)
         mc_root: &mc_root,
         game_dir: &game_dir,
         java_path: &java_path,
+        server_address,
     })?;
+    if let Some(injector) = authlib_injector {
+        prepared.args.insert(
+            0,
+            format!("-javaagent:{}=ely.by", injector.to_string_lossy()),
+        );
+    }
 
     let log_path = logs::new_game_log_path(app, &profile.name)?;
 
@@ -631,8 +690,29 @@ async fn resolve_java(
 
 #[cfg(test)]
 mod tests {
-    use super::library_classpath_path;
+    use super::{library_classpath_path, parse_server_address};
     use crate::mc::version_json::{Artifact, Library, LibraryDownloads};
+
+    #[test]
+    fn parses_server_address_and_default_port() {
+        assert_eq!(
+            parse_server_address("mc.hypixel.net").unwrap(),
+            ("mc.hypixel.net".into(), "25565".into())
+        );
+        assert_eq!(
+            parse_server_address("play.example.org:25570").unwrap(),
+            ("play.example.org".into(), "25570".into())
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_or_invalid_server_addresses() {
+        assert!(parse_server_address("example.org:0").is_err());
+        assert!(parse_server_address("example.org:65536").is_err());
+        assert!(parse_server_address("example.org --server evil.org").is_err());
+        assert!(parse_server_address("example.org/path").is_err());
+        assert!(parse_server_address("example.org:").is_err());
+    }
 
     #[test]
     fn loader_library_without_downloads_uses_maven_coordinates() {

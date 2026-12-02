@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, IconButton } from "../components/Button";
+import { ElybyLoginButton } from "../components/ElybyLogin";
 import { TextField } from "../components/Field";
 import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
@@ -106,10 +107,11 @@ export function AccountsPage() {
           <h1 className="page__title">{t("accounts.title")}</h1>
           <div className="page__subtitle">{t("accounts.subtitle")}</div>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Button variant="ghost" icon="user" onClick={() => setOfflineOpen(true)}>
             {t("accounts.addOffline")}
           </Button>
+          <ElybyLoginButton />
           <Button variant="primary" icon="shield" onClick={() => void startMicrosoft()}>
             {t("accounts.addMicrosoft")}
           </Button>
@@ -174,8 +176,12 @@ export function AccountsPage() {
               <div className="row__body">
                 <div className="row__title">
                   {account.name}
-                  <Chip tone={account.kind === "microsoft" ? "hot" : "muted"}>
-                    {account.kind === "microsoft" ? t("accounts.microsoft") : t("accounts.offline")}
+                  <Chip tone={account.kind === "offline" ? "muted" : "hot"}>
+                    {account.kind === "microsoft"
+                      ? t("accounts.microsoft")
+                      : account.kind === "elyby"
+                        ? t("accounts.elyby")
+                        : t("accounts.offline")}
                   </Chip>
                   {account.id === activeAccountId && <Chip>{t("accounts.select")}</Chip>}
                   {account.kind === "microsoft" && account.ownsMinecraft === false && (
@@ -183,11 +189,15 @@ export function AccountsPage() {
                   )}
                 </div>
                 <div className="row__meta">
-                  {shortenUuid(account.uuid)} · {account.signedIn ? t("accounts.ownsMc") : "—"}
+                  {shortenUuid(account.uuid)} · {account.kind === "elyby"
+                    ? t("accounts.elybySignedIn")
+                    : account.signedIn
+                      ? t("accounts.ownsMc")
+                      : "—"}
                 </div>
               </div>
               <div className="row__actions">
-                {account.kind === "microsoft" && (
+                {(account.kind === "microsoft" || account.kind === "elyby") && (
                   <Button size="sm" variant="ghost" icon="refresh" onClick={() => void refresh(account.id)}>
                     {t("accounts.refresh")}
                   </Button>

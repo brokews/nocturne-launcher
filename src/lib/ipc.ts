@@ -78,6 +78,8 @@ export const api = {
 
   listAccounts: () => call<[AccountView[], string | null]>("list_accounts"),
   addOfflineAccount: (name: string) => call<AccountView>("add_offline_account", { name }),
+  addElybyAccount: (username: string, password: string, totp: string) =>
+    call<AccountView>("add_elyby_account", { username, password, totp }),
   deleteAccount: (id: string) => call<void>("delete_account", { id }),
   setActiveAccount: (id: string) => call<void>("set_active_account", { id }),
   beginMicrosoftLogin: () => call<DeviceCode>("begin_microsoft_login"),
@@ -98,7 +100,8 @@ export const api = {
   verifyGame: (versionId: string) => call<VerifyReport>("verify_game", { versionId }),
   repairGame: (versionId: string) => call<InstallResult>("repair_game", { versionId }),
   deleteVersion: (versionId: string) => call<void>("delete_version", { versionId }),
-  launchGame: (profileId: string | null) => call<number>("launch_game", { profileId }),
+  launchGame: (profileId: string | null, serverAddress?: string | null) =>
+    call<number>("launch_game", { profileId, serverAddress: serverAddress ?? null }),
   stopGame: () => call<void>("stop_game"),
   gameStatus: () => call<GameStatus>("game_status"),
   cancelTask: (taskId: string) => call<void>("cancel_task", { taskId }),

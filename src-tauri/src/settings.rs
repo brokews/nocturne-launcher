@@ -68,17 +68,14 @@ pub struct Appearance {
     pub theme: String,
     pub background: Background,
     pub effects: Effects,
-    /// Interface scale, 0.85-1.25.
-    pub ui_scale: f32,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            theme: "nocturne".into(),
+            theme: "dark".into(),
             background: Background::default(),
             effects: Effects::default(),
-            ui_scale: 1.0,
         }
     }
 }
@@ -163,7 +160,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            schema: 1,
+            schema: 2,
             language: "auto".into(),
             launch_with_windows: false,
             minimize_on_launch: true,
@@ -207,7 +204,19 @@ pub fn load(app: &AppHandle) -> Settings {
     }
     match paths::read_json::<Settings>(&path) {
         Ok(mut settings) => {
+            let needs_migration = settings.schema < 2;
+            if needs_migration {
+                if settings.appearance.theme == "nocturne" {
+                    settings.appearance.theme = "dark".into();
+                }
+                settings.schema = 2;
+            }
             settings.clamp();
+            if needs_migration {
+                if let Err(err) = save(app, &settings) {
+                    eprintln!("settings migration could not be saved ({err})");
+                }
+            }
             settings
         }
         Err(err) => {
@@ -234,7 +243,6 @@ impl Settings {
         if self.min_ram_mb > self.max_ram_mb {
             self.min_ram_mb = self.max_ram_mb;
         }
-        self.appearance.ui_scale = self.appearance.ui_scale.clamp(0.85, 1.25);
         self.appearance.effects.intensity = self.appearance.effects.intensity.clamp(0.0, 1.0);
         let bg = &mut self.appearance.background;
         bg.dim = bg.dim.min(90);

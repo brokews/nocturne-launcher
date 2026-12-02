@@ -34,7 +34,8 @@ export type IconName =
   | "save"
   | "rotate"
   | "info"
-  | "sparkle";
+  | "sparkle"
+  | "server";
 
 const PATHS: Record<IconName, string> = {
   home: "M4 11.5 12 4l8 7.5M6.5 10v9.5h4V14h3v5.5h4V10",
@@ -71,6 +72,7 @@ const PATHS: Record<IconName, string> = {
   rotate: "M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M17.5 3v3.6h-3.6M6.5 21v-3.6h3.6",
   info: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17Zm0-12.2h.01M12 11v5.5",
   sparkle: "M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5ZM18.5 16l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z",
+  server: "M4 5h16v5H4zM4 14h16v5H4zM7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6",
 };
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {

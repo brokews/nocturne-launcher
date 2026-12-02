@@ -21,7 +21,6 @@ export interface Appearance {
   theme: string;
   background: Background;
   effects: Effects;
-  uiScale: number;
 }
 
 export interface Sounds {
@@ -90,7 +89,7 @@ export interface ProfileStore {
 
 export interface AccountView {
   id: string;
-  kind: "microsoft" | "offline" | string;
+  kind: "microsoft" | "elyby" | "offline" | string;
   name: string;
   uuid: string;
   avatar: string | null;

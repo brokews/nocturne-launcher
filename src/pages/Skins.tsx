@@ -126,7 +126,7 @@ export function SkinsPage() {
                 onChange={setAccountId}
                 options={accounts.map((entry) => ({
                   value: entry.id,
-                  label: `${entry.name}${entry.kind === "microsoft" ? " · Microsoft" : " · Offline"}`,
+                  label: `${entry.name} · ${entry.kind === "microsoft" ? t("accounts.microsoft") : entry.kind === "elyby" ? t("accounts.elyby") : t("accounts.offline")}`,
                 }))}
               />
               <SelectField
@@ -163,7 +163,12 @@ export function SkinsPage() {
               )}
             </div>
 
-            {account?.kind !== "microsoft" && (
+            {account?.kind === "elyby" && (
+              <div className="field__hint" style={{ marginTop: 12 }}>
+                {t("skins.elybyNote")}
+              </div>
+            )}
+            {account?.kind === "offline" && (
               <div className="field__hint" style={{ marginTop: 12 }}>
                 {t("skins.offlineNote")}
               </div>
