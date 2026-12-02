@@ -37,9 +37,6 @@ jobs:
           rustc --version
           cargo --version
 
-      - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
-
       - name: Install frontend dependencies
         shell: bash
         run: |
@@ -54,6 +51,9 @@ jobs:
 
       - name: Generate application icons from source SVG
         run: npm run icons
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
       - name: Type-check and build frontend
         run: npm run build

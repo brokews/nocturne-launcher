@@ -4,9 +4,26 @@ import { SearchBox, Tabs } from "../components/Field";
 import { Icon } from "../components/Icons";
 import { Chip, Empty, Panel } from "../components/Panel";
 import { errorMessage, formatBytes } from "../lib/format";
-import { api, pickFiles } from "../lib/ipc";
+import { api, isDesktop, pickFiles } from "../lib/ipc";
 import { useStore } from "../state/store";
 import type { ContentKind, ContentKindResult, ModrinthHit } from "../lib/types";
+
+type LibraryMode = "content" | "modpacks";
+
+const PACK_CATEGORIES = [
+  { id: "all", label: "library.packCategory.all" },
+  { id: "horror", label: "library.packCategory.horror", search: "horror" },
+  { id: "adventure", label: "library.packCategory.adventure", facet: "adventure" },
+  { id: "lightweight", label: "library.packCategory.lightweight", facet: "lightweight" },
+  { id: "magic", label: "library.packCategory.magic", facet: "magic" },
+  { id: "technology", label: "library.packCategory.technology", facet: "technology" },
+  { id: "kitchen-sink", label: "library.packCategory.kitchenSink", facet: "kitchen-sink" },
+  { id: "challenging", label: "library.packCategory.challenging", facet: "challenging" },
+  { id: "combat", label: "library.packCategory.combat", facet: "combat" },
+  { id: "multiplayer", label: "library.packCategory.multiplayer", facet: "multiplayer" },
+  { id: "optimization", label: "library.packCategory.optimization", facet: "optimization" },
+  { id: "quests", label: "library.packCategory.quests", facet: "quests" },
+];
 
 const PROJECT_TYPE: Record<ContentKind, "mod" | "resourcepack" | "shader"> = {
   mods: "mod",
@@ -15,8 +32,10 @@ const PROJECT_TYPE: Record<ContentKind, "mod" | "resourcepack" | "shader"> = {
 };
 
 export function LibraryPage() {
-  const { t, activeProfile, notify, askConfirm } = useStore();
+  const { t, activeProfile, notify, askConfirm, reloadProfiles, setActiveProfile } = useStore();
+  const [mode, setMode] = useState<LibraryMode>("content");
   const [kind, setKind] = useState<ContentKind>("mods");
+  const [packCategory, setPackCategory] = useState("all");
   const [source, setSource] = useState<"installed" | "discover">("installed");
   const [content, setContent] = useState<ContentKindResult | null>(null);
   const [query, setQuery] = useState("");
@@ -46,13 +65,19 @@ export function LibraryPage() {
     if (!activeProfile) return;
     setSearching(true);
     try {
+      const selectedCategory = PACK_CATEGORIES.find((category) => category.id === packCategory);
+      const searchTerm =
+        mode === "modpacks" && selectedCategory?.search
+          ? `${selectedCategory.search} ${query}`.trim()
+          : query;
       const response = await api.modrinthSearch(
-        query,
-        PROJECT_TYPE[kind],
+        searchTerm,
+        mode === "modpacks" ? "modpack" : PROJECT_TYPE[kind],
         activeProfile.mcVersion || null,
         activeProfile.loader === "vanilla" ? null : activeProfile.loader,
         24,
         0,
+        mode === "modpacks" ? selectedCategory?.facet ?? null : null,
       );
       setResults(response.hits);
     } catch (cause) {
@@ -60,15 +85,15 @@ export function LibraryPage() {
     } finally {
       setSearching(false);
     }
-  }, [activeProfile, kind, query, notify]);
+  }, [activeProfile, kind, mode, packCategory, query, notify]);
 
   useEffect(() => {
-    if (source !== "discover") return;
+    if (mode === "content" && source !== "discover") return;
     const timer = window.setTimeout(() => {
       void search();
     }, 380);
     return () => window.clearTimeout(timer);
-  }, [source, search]);
+  }, [mode, source, search]);
 
   async function installMod(projectId: string, title: string) {
     if (!profileId) return;
@@ -81,6 +106,64 @@ export function LibraryPage() {
       }
       await loadInstalled();
     } catch (cause) {
+      notify(errorMessage(cause), "error");
+    } finally {
+      setInstalling(null);
+    }
+  }
+
+  async function installPack(hit: ModrinthHit) {
+    if (!activeProfile) return;
+    if (!isDesktop) {
+      notify(t("library.desktopOnly"), "error");
+      return;
+    }
+    setInstalling(hit.projectId);
+    let createdProfileId: string | null = null;
+    try {
+      const details = await api.modrinthPackDetails(
+        hit.projectId,
+        activeProfile.mcVersion,
+        activeProfile.loader === "vanilla" ? null : activeProfile.loader,
+      );
+      const approved = await askConfirm({
+        title: t("library.packConfirmTitle", { name: details.name }),
+        message: t("library.packConfirmMessage", {
+          version: details.minecraftVersion,
+          loader: details.loader,
+        }),
+        confirmLabel: t("versions.install"),
+      });
+      if (!approved) return;
+
+      const profile = await api.createProfile({
+        name: details.name,
+        mcVersion: details.minecraftVersion,
+        loader: details.loader,
+        loaderVersion: details.loaderVersion,
+        icon: "moon",
+        isolated: true,
+      });
+      createdProfileId = profile.id;
+      await api.installGame(
+        details.minecraftVersion,
+        details.loader,
+        details.loaderVersion,
+        profile.id,
+      );
+      const installed = await api.modrinthInstallPack(profile.id, hit.projectId, details.versionId);
+      await reloadProfiles();
+      await setActiveProfile(profile.id);
+      notify(t("library.packInstalledToast", { name: installed.name }), "success");
+    } catch (cause) {
+      if (createdProfileId) {
+        try {
+          await api.deleteProfile(createdProfileId, true);
+          await reloadProfiles();
+        } catch {
+          // Keep the original installation error visible.
+        }
+      }
       notify(errorMessage(cause), "error");
     } finally {
       setInstalling(null);
@@ -153,33 +236,45 @@ export function LibraryPage() {
           <h1 className="page__title">{t("library.title")}</h1>
           <div className="page__subtitle">{t("library.subtitle")}</div>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <Button variant="ghost" icon="folder" onClick={() => void api.openPath(kind, activeProfile.id)}>
-            {t("library.openFolder")}
-          </Button>
-          <Button variant="primary" icon="upload" onClick={() => void importFiles()}>
-            {t("library.import")}
-          </Button>
-        </div>
+        {mode === "content" && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <Button variant="ghost" icon="folder" onClick={() => void api.openPath(kind, activeProfile.id)}>
+              {t("library.openFolder")}
+            </Button>
+            <Button variant="primary" icon="upload" onClick={() => void importFiles()}>
+              {t("library.import")}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="toolbar">
-        <Tabs value={kind} items={kindTabs} onChange={setKind} />
+        <Tabs
+          value={mode}
+          onChange={setMode}
+          items={[
+            { value: "content", label: t("library.contentTab") },
+            { value: "modpacks", label: t("library.modpacks") },
+          ]}
+        />
+        {mode === "content" && <Tabs value={kind} items={kindTabs} onChange={setKind} />}
         <div className="toolbar__spacer" />
         <Chip>
           {activeProfile.mcVersion} · {activeProfile.loader}
         </Chip>
-        <Tabs
-          value={source}
-          onChange={setSource}
-          items={[
-            { value: "installed", label: t("library.installedTab") },
-            { value: "discover", label: t("library.discoverTab") },
-          ]}
-        />
+        {mode === "content" && (
+          <Tabs
+            value={source}
+            onChange={setSource}
+            items={[
+              { value: "installed", label: t("library.installedTab") },
+              { value: "discover", label: t("library.discoverTab") },
+            ]}
+          />
+        )}
       </div>
 
-      {source === "installed" ? (
+      {mode === "content" && source === "installed" ? (
         !content || content.items.length === 0 ? (
           <Empty title={t("library.noItems")} hint={content?.directory} />
         ) : (
@@ -218,16 +313,33 @@ export function LibraryPage() {
         )
       ) : (
         <>
+          {mode === "modpacks" && (
+            <div className="pack-category-list" role="tablist" aria-label={t("library.modpacks")}>
+              {PACK_CATEGORIES.map((category) => (
+                <button
+                  key={category.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={packCategory === category.id}
+                  className={`pack-category${packCategory === category.id ? " is-active" : ""}`}
+                  onClick={() => setPackCategory(category.id)}
+                >
+                  {t(category.label)}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="toolbar">
             <SearchBox
               value={query}
               onChange={setQuery}
-              placeholder={t("library.searchPlaceholder")}
+              placeholder={t(mode === "modpacks" ? "library.packSearchPlaceholder" : "library.searchPlaceholder")}
             />
             <Button variant="ghost" icon="refresh" loading={searching} onClick={() => void search()}>
               {t("common.search")}
             </Button>
           </div>
+          {mode === "modpacks" && <div className="field__hint">{t("library.packInstallHint")}</div>}
           {results.length === 0 ? (
             <Empty title={searching ? t("common.loading") : t("library.noItems")} />
           ) : (
@@ -259,7 +371,11 @@ export function LibraryPage() {
                       variant="primary"
                       icon="download"
                       loading={installing === hit.projectId}
-                      onClick={() => void installMod(hit.projectId, hit.title)}
+                      onClick={() =>
+                        void (mode === "modpacks"
+                          ? installPack(hit)
+                          : installMod(hit.projectId, hit.title))
+                      }
                     >
                       {t("versions.install")}
                     </Button>
@@ -271,7 +387,8 @@ export function LibraryPage() {
         </>
       )}
 
-      <Panel className="panel--flat" style={{ marginTop: 18 }} title={t("library.openFolder")}>
+      {mode === "content" && (
+        <Panel className="panel--flat" style={{ marginTop: 18 }} title={t("library.openFolder")}>
         <div className="field__hint">{content?.directory ?? "—"}</div>
         <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
           <Button size="sm" variant="ghost" onClick={() => void api.openPath("mods", activeProfile.id)}>
@@ -302,7 +419,8 @@ export function LibraryPage() {
             screenshots
           </Button>
         </div>
-      </Panel>
+        </Panel>
+      )}
     </div>
   );
 }

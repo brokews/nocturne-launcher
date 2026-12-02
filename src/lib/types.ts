@@ -257,6 +257,20 @@ export interface InstalledFromModrinth {
   skippedDependencies: string[];
 }
 
+export interface ModrinthPackDetails {
+  versionId: string;
+  name: string;
+  summary: string | null;
+  minecraftVersion: string;
+  loader: string;
+  loaderVersion: string | null;
+}
+
+export interface InstalledModrinthPack {
+  name: string;
+  filesCount: number;
+}
+
 export interface LocalMod {
   fileName: string;
   path: string;

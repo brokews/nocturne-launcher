@@ -75,6 +75,8 @@ pub fn run() {
             commands::modrinth_search,
             commands::modrinth_versions,
             commands::modrinth_install,
+            commands::modrinth_pack_details,
+            commands::modrinth_install_pack,
             commands::list_backups,
             commands::create_backup,
             commands::restore_backup,

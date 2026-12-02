@@ -1888,3 +1888,77 @@ h4 {
     padding: 9px 11px;
   }
 }
+
+
+
+.app[data-theme="silver"] {
+  --wine-300: #e0e5ee;
+  --wine-400: #c2cad8;
+  --wine-500: #99a4b5;
+  --wine-600: #737e91;
+  --wine-700: #4f5b6d;
+  --wine-900: #293240;
+  --line-hot: rgba(194, 202, 216, 0.44);
+  --glow-wine: 0 0 0 1px rgba(194, 202, 216, 0.2), 0 0 28px rgba(115, 126, 145, 0.3);
+}
+
+.app[data-theme="silver"] .btn--primary {
+  border-color: rgba(194, 202, 216, 0.56);
+  background: linear-gradient(180deg, rgba(91, 103, 121, 0.96), rgba(43, 52, 66, 0.98));
+}
+
+.app[data-theme="silver"] .backdrop {
+  background:
+    radial-gradient(120% 80% at 78% -10%, rgba(89, 103, 127, 0.32), transparent 58%),
+    radial-gradient(90% 70% at 8% 108%, rgba(33, 39, 50, 0.9), transparent 62%),
+    linear-gradient(168deg, #07090d 0%, #10141b 46%, #05070a 100%);
+}
+
+.pack-category-list {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.pack-category {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--silver-400);
+  background: rgba(12, 10, 15, 0.52);
+  font-size: 11px;
+  transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out), background 160ms var(--ease-out);
+}
+
+.pack-category:hover,
+.pack-category.is-active {
+  border-color: var(--line-hot);
+  color: var(--silver-50);
+  background: rgba(138, 32, 56, 0.18);
+}
+
+
+
+.app[data-theme="dark"] {
+  --wine-300: #d6d5d9;
+  --wine-400: #b2b1b7;
+  --wine-500: #85848c;
+  --wine-600: #62616a;
+  --wine-700: #44434b;
+  --wine-900: #24232a;
+  --line-hot: rgba(178, 177, 183, 0.36);
+  --glow-wine: 0 0 0 1px rgba(178, 177, 183, 0.18), 0 0 26px rgba(80, 79, 87, 0.26);
+}
+
+.app[data-theme="dark"] .btn--primary {
+  border-color: rgba(178, 177, 183, 0.42);
+  background: linear-gradient(180deg, rgba(67, 66, 74, 0.96), rgba(31, 30, 36, 0.98));
+}
+
+.app[data-theme="dark"] .backdrop {
+  background:
+    radial-gradient(120% 80% at 78% -10%, rgba(62, 61, 70, 0.3), transparent 58%),
+    radial-gradient(90% 70% at 8% 108%, rgba(23, 22, 27, 0.92), transparent 62%),
+    linear-gradient(168deg, #050507 0%, #0d0d11 46%, #030304 100%);
+}

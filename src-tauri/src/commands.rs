@@ -17,7 +17,10 @@ use crate::mc::install::{self, InstallResult, InstalledVersion, VerifyReport};
 use crate::mc::loaders::{self, LoaderVersion};
 use crate::mc::manifest::{self, VersionManifest};
 use crate::mc::launch;
-use crate::modrinth::{self, InstalledFromModrinth, ModrinthVersion, SearchResponse};
+use crate::modrinth::{
+    self, InstalledFromModrinth, InstalledModrinthPack, ModrinthPackDetails, ModrinthVersion,
+    SearchResponse,
+};
 use crate::mods::{self, ContentKindResult};
 use crate::paths;
 use crate::profiles::{self, Profile, ProfileStore};
@@ -789,6 +792,7 @@ pub async fn modrinth_search(
     project_type: String,
     mc_version: Option<String>,
     loader: Option<String>,
+    category: Option<String>,
     limit: Option<u64>,
     offset: Option<u64>,
 ) -> Result<SearchResponse> {
@@ -798,6 +802,7 @@ pub async fn modrinth_search(
         &query,
         mc_version.as_deref(),
         loader.as_deref(),
+        category.as_deref(),
         limit.unwrap_or(20),
         offset.unwrap_or(0),
     )
@@ -844,6 +849,64 @@ pub async fn modrinth_install(
         task_id: &task_id,
     })
     .await
+}
+
+#[tauri::command]
+pub async fn modrinth_pack_details(
+    state: State<'_, AppState>,
+    project_id: String,
+    mc_version: String,
+    loader: Option<String>,
+) -> Result<ModrinthPackDetails> {
+    modrinth::pack_details(
+        &state.http,
+        &project_id,
+        &mc_version,
+        loader.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn modrinth_install_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+    project_id: String,
+    version_id: String,
+) -> Result<InstalledModrinthPack> {
+    let settings = state.settings_snapshot();
+    let profile = profile_by_id(&state, &profile_id)?;
+    if !profile.isolated {
+        return Err(AppError::msg(
+            "Modpacks can only be installed into a separate profile",
+        ));
+    }
+    if profile.installed_version.is_none() {
+        return Err(AppError::msg(
+            "Install the profile's Minecraft version before adding a modpack",
+        ));
+    }
+    let target = profiles::game_dir(&app, &settings, &profile)?;
+    paths::ensure_dir(&target)?;
+    let task_id = format!("modpack-{profile_id}");
+    let cancel = state.tasks.register(&task_id);
+    let result = modrinth::install_pack(modrinth::PackInstallRequest {
+        app: &app,
+        settings: &settings,
+        client: &state.http,
+        project_id: &project_id,
+        version_id: &version_id,
+        mc_version: &profile.mc_version,
+        loader: &profile.loader,
+        loader_version: profile.loader_version.as_deref(),
+        target,
+        task_id: &task_id,
+        cancel,
+    })
+    .await;
+    state.tasks.finish(&task_id);
+    result
 }
 
 // ---------------------------------------------------------------------------

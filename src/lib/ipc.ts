@@ -16,10 +16,12 @@ import type {
   GameStatus,
   InstallResult,
   InstalledFromModrinth,
+  InstalledModrinthPack,
   InstalledVersion,
   JavaInfo,
   LoaderVersion,
   LogFile,
+  ModrinthPackDetails,
   ModrinthVersion,
   PathsView,
   Profile,
@@ -126,11 +128,16 @@ export const api = {
     loader: string | null,
     limit = 20,
     offset = 0,
-  ) => call<SearchResponse>("modrinth_search", { query, projectType, mcVersion, loader, limit, offset }),
+    category: string | null = null,
+  ) => call<SearchResponse>("modrinth_search", { query, projectType, mcVersion, loader, category, limit, offset }),
   modrinthVersions: (projectId: string, mcVersion: string | null, loader: string | null) =>
     call<ModrinthVersion[]>("modrinth_versions", { projectId, mcVersion, loader }),
   modrinthInstall: (profileId: string, projectId: string, kind: ContentKind) =>
     call<InstalledFromModrinth>("modrinth_install", { profileId, projectId, kind }),
+  modrinthPackDetails: (projectId: string, mcVersion: string, loader: string | null) =>
+    call<ModrinthPackDetails>("modrinth_pack_details", { projectId, mcVersion, loader }),
+  modrinthInstallPack: (profileId: string, projectId: string, versionId: string) =>
+    call<InstalledModrinthPack>("modrinth_install_pack", { profileId, projectId, versionId }),
 
   listBackups: () => call<BackupEntry[]>("list_backups"),
   createBackup: (profileId: string) => call<BackupEntry>("create_backup", { profileId }),

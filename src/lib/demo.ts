@@ -161,6 +161,8 @@ export async function demoInvoke<T>(command: string, args?: Record<string, unkno
         directory: "(preview)",
         items: [],
       } as unknown as T;
+    case "modrinth_search":
+      return { hits: [], offset: 0, limit: 24, totalHits: 0 } as unknown as T;
     case "analyze_text":
       return [] as unknown as T;
     case "check_update":

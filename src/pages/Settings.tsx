@@ -225,6 +225,8 @@ export function SettingsPage() {
               onChange={(theme) => patchAppearance({ theme })}
               options={[
                 { value: "nocturne", label: t("settings.theme.nocturne") },
+                { value: "dark", label: t("settings.theme.dark") },
+                { value: "silver", label: t("settings.theme.silver") },
                 { value: "bloodmoon", label: t("settings.theme.bloodmoon") },
                 { value: "frost", label: t("settings.theme.frost") },
               ]}
