@@ -587,6 +587,21 @@ async fn launch_profile(
     let game_dir = crate::profiles::game_dir(app, &settings, &profile)?;
     paths::ensure_dir(&game_dir)?;
 
+    // "Back up before each launch" and the backup interval are settings, not
+    // decoration: a profile with either turned on is archived here, before the
+    // game touches its files. Quick launches share the Minecraft folder, so
+    // they are never backed up.
+    if profile.isolated && settings.backups.enabled {
+        let interval = i64::from(settings.backups.interval_hours.max(1)) * 3600;
+        let due = settings.backups.on_launch
+            || crate::backup::last_backup_age_seconds(app, &settings, &profile.name)
+                .map(|age| age >= interval)
+                .unwrap_or(true);
+        if due {
+            let _ = crate::backup::create(app, &settings, &profile, &game_dir).await;
+        }
+    }
+
     let mut prepared = prepare(LaunchInput {
         settings: &settings,
         profile: &profile,
@@ -734,6 +749,13 @@ async fn launch_profile(
         GAME_STATE_EVENT,
         serde_json::json!({ "state": "running", "pid": pid }),
     );
+
+    // The window steps aside when the game starts, if that setting is on.
+    if settings.minimize_on_launch {
+        if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+            let _ = window.minimize();
+        }
+    }
 
     // Remember when a saved profile was last played; quick launches stay ephemeral.
     let saved_profile = {

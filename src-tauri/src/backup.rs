@@ -389,6 +389,19 @@ pub fn total_size(app: &AppHandle, settings: &Settings) -> u64 {
     list(app, settings).iter().map(|entry| entry.size).sum()
 }
 
+/// Seconds since the newest backup of this profile, if one exists. Used by the
+/// "back up before each launch" and interval settings.
+pub fn last_backup_age_seconds(app: &AppHandle, settings: &Settings, profile_name: &str) -> Option<i64> {
+    let dir = paths::backups_dir(app, settings).ok()?;
+    let entries = list_in(&dir);
+    let newest = entries
+        .iter()
+        .find(|entry| entry.profile_name == profile_name)?;
+    let created = newest.created_at.as_deref()?;
+    let time = chrono::DateTime::parse_from_rfc3339(created).ok()?;
+    Some((chrono::Utc::now() - time.with_timezone(&chrono::Utc)).num_seconds().max(0))
+}
+
 pub fn backup_dir(app: &AppHandle, settings: &Settings) -> Result<PathBuf> {
     paths::backups_dir(app, settings)
 }

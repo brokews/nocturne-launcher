@@ -179,7 +179,9 @@ export function SettingsPage() {
           <div style={{ marginTop: 8 }}>
             <Toggle
               title={t("settings.launchWithWindows")}
-              checked={settings.launchWithWindows}
+              description={t("settings.launchWithWindowsHint")}
+              checked={false}
+              disabled
               onChange={(launchWithWindows) => void saveSettings({ launchWithWindows })}
             />
             <Toggle
@@ -189,7 +191,9 @@ export function SettingsPage() {
             />
             <Toggle
               title={t("settings.notifications")}
-              checked={settings.notifications}
+              description={t("settings.notificationsHint")}
+              checked={false}
+              disabled
               onChange={(notifications) => void saveSettings({ notifications })}
             />
             <Toggle

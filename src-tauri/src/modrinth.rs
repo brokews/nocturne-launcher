@@ -366,9 +366,30 @@ pub async fn install(request: InstallRequest<'_>) -> Result<InstalledFromModrint
     // real mods (an API plus a library).
     let mut skipped: Vec<String> = Vec::new();
     let mut budget = 6;
+    // Mods routinely list the same dependency twice (once by version, once by
+    // project); asking Modrinth about it again would only be a wasted request.
+    let mut seen_versions: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_projects: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    if !version.id.is_empty() {
+        seen_versions.insert(version.id.clone());
+    }
+    if !version.project_id.is_empty() {
+        seen_projects.insert(version.project_id.clone());
+    }
     for dependency in &version.dependencies {
         if dependency.dependency_type != "required" || budget == 0 {
             continue;
+        }
+        if let Some(version_id) = &dependency.version_id {
+            if !seen_versions.insert(version_id.clone()) {
+                continue;
+            }
+        }
+        if let Some(project_id) = &dependency.project_id {
+            if !seen_projects.insert(project_id.clone()) {
+                continue;
+            }
         }
         let resolved = match &dependency.version_id {
             Some(version_id) => {

@@ -408,6 +408,8 @@ pub fn delete_account(app: AppHandle, state: State<'_, AppState>, id: String) ->
         }
     }
     state.save_accounts(&app)?;
+    // The stored tokens are useless without the account, so they go with it.
+    crate::secrets::delete_account(&id);
     let skin = paths::skins_dir(&app)?.join(format!("{}.png", paths::sanitize_segment(&id)));
     let _ = std::fs::remove_file(skin);
     Ok(())

@@ -362,8 +362,16 @@ const D: Record<string, Pair> = {
   "settings.language": ["Language", "Язык"],
   "settings.languageAuto": ["Follow system", "Как в системе"],
   "settings.launchWithWindows": ["Start with Windows", "Запускать вместе с Windows"],
+  "settings.launchWithWindowsHint": [
+    "No Windows autostart entry is written yet, so this switch is disabled instead of pretending to work.",
+    "Запись автозапуска Windows пока не создаётся, поэтому переключатель отключён, а не имитирует работу.",
+  ],
   "settings.minimizeOnLaunch": ["Minimise when the game starts", "Сворачивать при запуске игры"],
   "settings.notifications": ["Notifications", "Уведомления"],
+  "settings.notificationsHint": [
+    "The launcher has no notification channel yet, so this switch is disabled.",
+    "У лаунчера пока нет канала уведомлений, поэтому переключатель отключён.",
+  ],
   "settings.confirmDestructive": ["Confirm destructive actions", "Подтверждать опасные действия"],
   "settings.background": ["Background", "Фон"],
   "settings.theme": ["Launcher theme", "Тема лаунчера"],

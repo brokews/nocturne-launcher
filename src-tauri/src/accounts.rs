@@ -122,18 +122,51 @@ pub fn load(app: &AppHandle) -> AccountStore {
     }
     // A damaged accounts.json falls back to the last good copy: losing the
     // account list would mean signing in to everything again.
-    match paths::read_json_recovering::<AccountStore>(&path) {
+    let mut store = match paths::read_json_recovering::<AccountStore>(&path) {
         Ok(store) => store,
         Err(err) => {
             eprintln!("accounts.json could not be read ({err}); keeping the file for repair");
             let _ = paths::quarantine(&path);
             AccountStore::default()
         }
+    };
+    // Tokens live in the Windows Credential Manager; the JSON keeps only the
+    // account itself. Anything the store cannot return stays empty, which the
+    // interface shows as "sign in again".
+    for account in &mut store.accounts {
+        for (kind, slot) in [
+            ("access", &mut account.access_token),
+            ("refresh", &mut account.refresh_token),
+            ("client", &mut account.client_token),
+        ] {
+            if slot.as_deref().map(|value| value.is_empty()).unwrap_or(true) {
+                *slot = crate::secrets::load(&account.id, kind);
+            }
+        }
     }
+    store
 }
 
 pub fn save(app: &AppHandle, store: &AccountStore) -> Result<()> {
-    paths::write_json_with_backup(&store_path(app)?, store)
+    let mut persisted = store.clone();
+    for account in &mut persisted.accounts {
+        for (kind, slot) in [
+            ("access", &mut account.access_token),
+            ("refresh", &mut account.refresh_token),
+            ("client", &mut account.client_token),
+        ] {
+            let Some(secret) = slot.clone().filter(|value| !value.is_empty()) else {
+                continue;
+            };
+            match crate::secrets::store(&account.id, kind, &secret) {
+                // The copy in the JSON is only dropped once the token is
+                // safely in the credential store.
+                Ok(()) => *slot = None,
+                Err(err) => eprintln!("the {kind} token stays in accounts.json: {err}"),
+            }
+        }
+    }
+    paths::write_json_with_backup(&store_path(app)?, &persisted)
 }
 
 /// Vanilla-style offline UUID: md5("OfflinePlayer:<name>") with the RFC 4122

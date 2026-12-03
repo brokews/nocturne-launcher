@@ -18,6 +18,7 @@ pub mod mods;
 pub mod paths;
 pub mod profiles;
 pub mod progress;
+pub mod secrets;
 pub mod settings;
 pub mod skins;
 pub mod state;
