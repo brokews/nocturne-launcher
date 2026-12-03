@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../components/Button";
 import { SelectField, SliderRow, Tabs, TextField, Toggle } from "../components/Field";
 import { Chip, Empty, Panel, SectionHead } from "../components/Panel";
+import { ACCENTS, DEFAULT_APPEARANCE } from "../lib/appearance";
 import { errorMessage, formatMb } from "../lib/format";
 import { api, isDesktop, pickDirectory, pickFiles } from "../lib/ipc";
 import { useStore } from "../state/store";
@@ -88,6 +89,23 @@ export function SettingsPage() {
     void saveSettings({
       appearance: { ...appearance, effects: { ...effects, ...patch } },
     });
+  }
+
+  // "Restore defaults" puts the look back without touching the imported
+  // background file, which has its own reset button next to the import.
+  function resetAppearance() {
+    void saveSettings({
+      appearance: {
+        ...appearance,
+        theme: DEFAULT_APPEARANCE.theme,
+        accent: DEFAULT_APPEARANCE.accent,
+        panelOpacity: DEFAULT_APPEARANCE.panelOpacity,
+        glassBlur: DEFAULT_APPEARANCE.glassBlur,
+        density: DEFAULT_APPEARANCE.density,
+        effects: { particles: true, fog: true, glow: true, animations: true, intensity: 0.8 },
+      },
+    });
+    notify(t("toast.saved"), "success");
   }
 
   async function importBackground() {
@@ -236,6 +254,68 @@ export function SettingsPage() {
               ]}
             />
           </Panel>
+
+          <Panel title={t("appearance.accentTitle")}>
+            <div className="accent-row">
+              {ACCENTS.map((preset) => {
+                const active = appearance.accent === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`accent-swatch${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    style={{ "--swatch": preset.base } as CSSProperties}
+                    onClick={() => patchAppearance({ accent: preset.id })}
+                  >
+                    <span className="accent-swatch__dot" aria-hidden="true" />
+                    {t(preset.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="form-grid" style={{ marginTop: 14 }}>
+              <SliderRow
+                title={t("appearance.panelOpacity")}
+                value={appearance.panelOpacity}
+                min={30}
+                max={95}
+                suffix="%"
+                onChange={(panelOpacity) => patchAppearance({ panelOpacity })}
+              />
+              <SliderRow
+                title={t("appearance.glassBlur")}
+                value={appearance.glassBlur}
+                min={0}
+                max={40}
+                suffix="px"
+                onChange={(glassBlur) => patchAppearance({ glassBlur })}
+              />
+            </div>
+            <Toggle
+              title={t("appearance.compact")}
+              description={t("appearance.compactHint")}
+              checked={appearance.density === "compact"}
+              onChange={(compact) => patchAppearance({ density: compact ? "compact" : "cozy" })}
+            />
+            <div
+              style={{
+                marginTop: 12,
+                display: "flex",
+                gap: 10,
+                alignItems: "center",
+                flexWrap: "wrap",
+              }}
+            >
+              <Button variant="ghost" icon="rotate" onClick={resetAppearance}>
+                {t("appearance.reset")}
+              </Button>
+              <span className="field__hint" style={{ flex: 1, minWidth: 220 }}>
+                {t("appearance.accentHint")}
+              </span>
+            </div>
+          </Panel>
+
           <Panel title={t("settings.background")}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
               <Button icon="upload" onClick={() => void importBackground()}>

@@ -104,8 +104,13 @@ export function Backdrop() {
       )}
       <div
         className="backdrop__dim"
-        style={{ opacity: src ? Math.min(1, (background?.dim ?? 42) / 90 + 0.15) : 1 }}
+        style={{
+          // The dim slider matters with or without an imported image: it decides
+          // how far the background is pushed back behind the interface.
+          opacity: Math.min(1, 0.35 + (background?.dim ?? 42) / 100),
+        }}
       />
+      {src && <div className="backdrop__scrim" />}
       {effects?.fog && animate && <div className="backdrop__fog" />}
       {effects?.particles && animate && <Embers intensity={effects.intensity} />}
       <div className="backdrop__vignette" />

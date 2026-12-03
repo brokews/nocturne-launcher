@@ -28,6 +28,10 @@ export const demoSettings: Settings = {
   updaterManifestUrl: null,
   appearance: {
     theme: "dark",
+    accent: "violet",
+    panelOpacity: 72,
+    glassBlur: 14,
+    density: "cozy",
     background: { kind: "builtin", path: null, fit: "cover", dim: 42, blur: 0, scale: 1 },
     effects: { particles: true, fog: true, glow: true, animations: true, intensity: 0.8 },
   },

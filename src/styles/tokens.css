@@ -18,22 +18,38 @@
   --silver-500: #665f73;
   --silver-600: #4a4553;
 
-  /* Wine: the accent */
-  --wine-300: #c9455f;
-  --wine-400: #a82c46;
-  --wine-500: #8a2038;
-  --wine-600: #67162a;
-  --wine-700: #45101d;
-  --wine-900: #20080e;
+  /* Accent: one palette drives every "hot" colour in the interface. The
+     appearance settings in Settings -> Appearance replace these values at
+     runtime by setting --accent-*-rgb on the app root. */
+  --accent-rgb: 138 84 247;
+  --accent-strong-rgb: 106 56 226;
+  --accent-soft-rgb: 186 160 255;
+  --accent-deep-rgb: 46 26 92;
+
+  --wine-300: rgb(var(--accent-soft-rgb));
+  --wine-400: rgb(var(--accent-rgb));
+  --wine-500: rgb(var(--accent-strong-rgb));
+  --wine-600: rgb(var(--accent-deep-rgb));
+  --wine-700: rgb(var(--accent-deep-rgb));
+  --wine-900: #120a24;
 
   --gold: #c6ae82;
 
   --line: rgba(184, 172, 198, 0.13);
   --line-strong: rgba(196, 184, 210, 0.24);
-  --line-hot: rgba(201, 69, 95, 0.42);
+  --line-hot: rgb(var(--accent-rgb) / 0.42);
 
-  --glow-wine: 0 0 0 1px rgba(201, 69, 95, 0.22), 0 0 28px rgba(138, 32, 56, 0.35);
+  --glow-wine: 0 0 0 1px rgb(var(--accent-rgb) / 0.22),
+    0 0 28px rgb(var(--accent-strong-rgb) / 0.35);
   --glow-silver: 0 0 18px rgba(207, 200, 215, 0.18);
+
+  /* Liquid glass: how translucent a surface is and how strongly it blurs what
+     is behind it. Both are set from the appearance settings. */
+  --panel-alpha: 0.72;
+  --panel-alpha-soft: 0.66;
+  --glass-blur: 14px;
+  --glass-edge: rgb(255 255 255 / 0.1);
+  --glass-highlight: rgb(255 255 255 / 0.07);
 
   --radius-xs: 6px;
   --radius-sm: 9px;

@@ -6,6 +6,7 @@ import { Chip, Panel, ProgressBar } from "../components/Panel";
 import { errorMessage, formatDate, formatMb, relativeTime } from "../lib/format";
 import { api, isDesktop } from "../lib/ipc";
 import { useStore } from "../state/store";
+import type { Profile } from "../lib/types";
 import type { PageId } from "../components/Sidebar";
 
 export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void }) {
@@ -13,6 +14,8 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     t,
     settings,
     activeProfile,
+    activeProfileId,
+    profiles,
     activeAccount,
     accounts,
     installed,
@@ -27,6 +30,7 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     reloadManifest,
     saveSettings,
     setActiveAccount,
+    setActiveProfile,
   } = useStore();
 
   const [phase, setPhase] = useState<"idle" | "install" | "launch">("idle");
@@ -148,6 +152,15 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     }
   }
 
+  // Choosing a build switches the active profile and the version shown, so the
+  // play button immediately launches what the card describes.
+  async function selectBuild(profile: Profile) {
+    if (profile.id !== activeProfileId) {
+      await setActiveProfile(profile.id);
+    }
+    setSelectedVersion(profile.installedVersion ?? profile.mcVersion);
+  }
+
   async function handlePlay() {
     if (game.running) {
       try {
@@ -180,8 +193,10 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
       if (!isInstalled) {
         setPhase("install");
         if (launchesProfile && activeProfile) {
+          // A loader is installed for the profile's Minecraft version, never for
+          // the loader's own version id.
           await api.installGame(
-            selectedVersion,
+            activeProfile.mcVersion,
             activeProfile.loader,
             activeProfile.loaderVersion,
             activeProfile.id,
@@ -444,6 +459,34 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
           </Panel>
         </div>
       </div>
+
+      {profiles.length > 0 && (
+        <section className="build-strip" aria-label={t("home.builds")}>
+          {profiles.map((profile) => {
+            const isActive = profile.id === activeProfileId;
+            const loader = profile.loader && profile.loader !== "vanilla" ? profile.loader : null;
+            return (
+              <button
+                key={profile.id}
+                type="button"
+                className={`build-card${isActive ? " is-active" : ""}`}
+                aria-pressed={isActive}
+                disabled={game.running}
+                onClick={() => void selectBuild(profile)}
+              >
+                <span className="build-card__name">{profile.name}</span>
+                <span className="build-card__meta">
+                  {profile.mcVersion}
+                  {loader ? ` · ${loader}` : ""}
+                </span>
+                <span className="build-card__foot">
+                  {profile.installedVersion ? t("common.installed") : t("common.notInstalled")}
+                </span>
+              </button>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 }

@@ -66,6 +66,15 @@ impl Default for Effects {
 #[serde(rename_all = "camelCase", default)]
 pub struct Appearance {
     pub theme: String,
+    /// "violet" | "blue" | "teal" | "crimson" — the single accent colour used
+    /// by the interface. The frontend maps it to CSS custom properties.
+    pub accent: String,
+    /// Panel translucency, 30-95 percent.
+    pub panel_opacity: u8,
+    /// Liquid Glass blur radius in pixels, 0-40.
+    pub glass_blur: u8,
+    /// "cozy" | "compact"
+    pub density: String,
     pub background: Background,
     pub effects: Effects,
 }
@@ -74,6 +83,10 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: "dark".into(),
+            accent: "violet".into(),
+            panel_opacity: 72,
+            glass_blur: 14,
+            density: "cozy".into(),
             background: Background::default(),
             effects: Effects::default(),
         }
@@ -248,6 +261,16 @@ impl Settings {
             self.min_ram_mb = self.max_ram_mb;
         }
         self.appearance.effects.intensity = self.appearance.effects.intensity.clamp(0.0, 1.0);
+        // An unknown accent or density would silently fall back to "no colour"
+        // in the interface, so they are normalised here instead.
+        if !["violet", "blue", "teal", "crimson"].contains(&self.appearance.accent.as_str()) {
+            self.appearance.accent = "violet".into();
+        }
+        if self.appearance.density != "compact" {
+            self.appearance.density = "cozy".into();
+        }
+        self.appearance.panel_opacity = self.appearance.panel_opacity.clamp(30, 95);
+        self.appearance.glass_blur = self.appearance.glass_blur.min(40);
         let bg = &mut self.appearance.background;
         bg.dim = bg.dim.min(90);
         bg.blur = bg.blur.min(40);

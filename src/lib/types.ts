@@ -19,6 +19,14 @@ export interface Effects {
 
 export interface Appearance {
   theme: string;
+  /** "violet" | "blue" | "teal" | "crimson" */
+  accent: string;
+  /** Panel translucency, 30-95 percent. */
+  panelOpacity: number;
+  /** Liquid Glass blur radius, 0-40 pixels. */
+  glassBlur: number;
+  /** "cozy" | "compact" */
+  density: string;
   background: Background;
   effects: Effects;
 }

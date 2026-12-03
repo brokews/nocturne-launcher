@@ -8,6 +8,7 @@ import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/Toasts";
 import { Icon } from "./components/Icons";
 import { Empty } from "./components/Panel";
+import { appearanceStyle } from "./lib/appearance";
 import { AccountsPage } from "./pages/Accounts";
 import { BackupsPage } from "./pages/Backups";
 import { HomePage } from "./pages/Home";
@@ -26,6 +27,10 @@ export default function App() {
 
   const animations = settings ? settings.appearance.effects.animations && !settings.reducedEffects : false;
   const theme = settings?.appearance.theme ?? "dark";
+  const density = settings?.appearance.density === "compact" ? "compact" : "cozy";
+  // Accent, panel translucency and glass blur arrive as CSS custom properties,
+  // so changing them repaints the interface without a re-render of the tree.
+  const appStyle = settings ? appearanceStyle(settings.appearance) : undefined;
 
   const renderPage = () => {
     switch (page) {
@@ -56,7 +61,7 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="app" data-theme={theme}>
+      <div className="app" data-theme={theme} data-density={density} style={appStyle}>
         <Backdrop />
         <div
           style={{
@@ -91,7 +96,7 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="app" data-theme={theme}>
+      <div className="app" data-theme={theme} data-density={density} style={appStyle}>
         <Backdrop />
         <div style={{ gridRow: "1 / -1", display: "grid", placeItems: "center", padding: 30 }}>
           <div style={{ maxWidth: 520 }}>
@@ -112,7 +117,7 @@ export default function App() {
   }
 
   return (
-    <div className="app" data-theme={theme}>
+    <div className="app" data-theme={theme} data-density={density} style={appStyle}>
       <Backdrop />
       <TitleBar />
       <div className="body">
