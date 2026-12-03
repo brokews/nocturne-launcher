@@ -12,13 +12,28 @@
 
 use crate::error::{AppError, Result};
 
-/// Target names are unique per account and per kind of token.
+/// Target names are unique per account and per kind of token. Only letters,
+/// digits, `-` and `_` survive, so a name can never be mistaken for a path.
 pub fn target(account_id: &str, kind: &str) -> String {
-    format!(
-        "NOCTURNE/{}/{}",
-        crate::paths::sanitize_segment(account_id),
-        crate::paths::sanitize_segment(kind)
-    )
+    format!("NOCTURNE/{}/{}", segment(account_id), segment(kind))
+}
+
+fn segment(input: &str) -> String {
+    let cleaned: String = input
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "unknown".to_string()
+    } else {
+        cleaned
+    }
 }
 
 #[cfg(windows)]
@@ -132,15 +147,18 @@ mod tests {
         let access = target("0f0d4b7e-1c3a-4c8d-9f11-223344556677", "access");
         let refresh = target("0f0d4b7e-1c3a-4c8d-9f11-223344556677", "refresh");
         assert_ne!(access, refresh);
+        // NOCTURNE/<account>/<kind> has exactly two separators.
         assert!(access.starts_with("NOCTURNE/"));
+        assert_eq!(access.matches('/').count(), 2);
         assert!(!access.contains('\\'));
-        assert!(!access.contains('/') || access.matches('/').count() == 1);
     }
 
     #[test]
     fn target_names_cannot_escape_the_store_namespace() {
         let escaped = target("../../other", "access");
         assert!(escaped.starts_with("NOCTURNE/"));
+        assert_eq!(escaped.matches('/').count(), 2);
         assert!(!escaped.contains(".."));
+        assert!(!escaped.contains('\\'));
     }
 }
