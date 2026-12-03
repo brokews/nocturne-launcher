@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
+import markUrl from "../../assets/branding/nocturne-mark.svg";
 import { Button } from "../components/Button";
 import { SelectField } from "../components/Field";
 import { Icon } from "../components/Icons";
-import { Chip, Panel, ProgressBar } from "../components/Panel";
-import { errorMessage, formatDate, formatMb, relativeTime } from "../lib/format";
+import { ProgressBar } from "../components/Panel";
+import { errorMessage, formatMb, relativeTime } from "../lib/format";
 import { api, isDesktop } from "../lib/ipc";
 import { useStore } from "../state/store";
 import type { Profile } from "../lib/types";
 import type { PageId } from "../components/Sidebar";
+
+// Loader ids are lowercase identifiers; the interface writes them the way the
+// loaders themselves are named.
+const LOADER_NAMES: Record<string, string> = {
+  vanilla: "Vanilla",
+  fabric: "Fabric",
+  quilt: "Quilt",
+  forge: "Forge",
+  neoforge: "NeoForge",
+  optifine: "OptiFine",
+};
 
 export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void }) {
   const {
@@ -22,7 +34,6 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     runningTasks,
     game,
     manifest,
-    system,
     notify,
     askConfirm,
     refreshGame,
@@ -110,6 +121,13 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     ? (activeProfile.installedVersion ?? activeProfile.mcVersion)
     : null;
   const launchesProfile = Boolean(activeProfile && selectedVersion === profileVersion);
+
+  const loaderName = useMemo(() => {
+    const loader = installedVersion?.loader ?? activeProfile?.loader ?? "";
+    if (!loader || loader.toLowerCase() === "vanilla") return LOADER_NAMES.vanilla;
+    return LOADER_NAMES[loader.toLowerCase()] ?? loader;
+  }, [installedVersion?.loader, activeProfile?.loader]);
+
   const versionOptions = useMemo(() => {
     const options = new Map<string, string>();
     for (const version of manifest?.versions ?? []) {
@@ -153,7 +171,7 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
   }
 
   // Choosing a build switches the active profile and the version shown, so the
-  // play button immediately launches what the card describes.
+  // play button immediately launches what the item describes.
   async function selectBuild(profile: Profile) {
     if (profile.id !== activeProfileId) {
       await setActiveProfile(profile.id);
@@ -229,99 +247,65 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
         ? t("home.launching")
         : t("home.play");
 
-  const accountKind = activeAccount
-    ? activeAccount.kind === "microsoft"
-      ? t("accounts.microsoft")
-      : activeAccount.kind === "elyby"
-        ? t("accounts.elyby")
-        : t("accounts.offline")
-    : t("common.none");
-
   return (
     <div className="page home-page">
-      <div className="page__head">
-        <div>
-          <div className="eyebrow">NOCTURNE</div>
-          <h1 className="page__title">
-            {activeProfile ? activeProfile.name : t("home.quickPlay")}
-          </h1>
-          <div className="page__subtitle">
-            {selectedVersion ? `${selectedVersion} · ${t("home.quickPlay")}` : t("profiles.subtitle")}
-          </div>
+      <div className="home-bar">
+        <div className="home-bar__brand">
+          <img src={markUrl} alt="" />
+          <span>NOCTURNE</span>
         </div>
-        {!isDesktop && (
-          <div className="preview-mode">
-            <Icon name="info" size={14} />
-            <span>
-              <strong>{t("app.previewMode")}</strong> — {t("app.previewHint")}
-            </span>
-          </div>
-        )}
+        <div className="home-bar__side">
+          {profiles.length > 0 && (
+            <div className="home-builds" role="group" aria-label={t("home.builds")}>
+              {profiles.map((profile) => {
+                const isActive = profile.id === activeProfileId;
+                const loader =
+                  profile.loader && profile.loader.toLowerCase() !== "vanilla"
+                    ? profile.loader
+                    : null;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    className={`home-build${isActive ? " is-active" : ""}`}
+                    aria-pressed={isActive}
+                    disabled={game.running}
+                    title={loader ? `${profile.mcVersion} · ${loader}` : profile.mcVersion}
+                    onClick={() => void selectBuild(profile)}
+                  >
+                    <span>{profile.name}</span>
+                    <span className="home-build__meta">{profile.mcVersion}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!isDesktop && (
+            <div className="preview-mode" title={t("app.previewHint")}>
+              <Icon name="info" size={13} />
+              <span>{t("app.previewMode")}</span>
+            </div>
+          )}
+        </div>
       </div>
 
-      <div className="hero">
-        <div className="hero__main">
-          <div className="hero__top">
-            <div className="profile-line">
-              <div style={{ minWidth: 0 }}>
-                <div className="profile-line__name">
-                  {activeAccount ? activeAccount.name : t("accounts.subtitle")}
-                </div>
-                <div className="profile-line__meta">
-                  <Chip tone={accountKind === t("accounts.offline") ? "muted" : "default"}>
-                    {accountKind}
-                  </Chip>
-                  <Chip>{selectedVersion || "—"}</Chip>
-                  {installedVersion?.loader && (
-                    <Chip tone="hot">{installedVersion.loader}</Chip>
-                  )}
-                  {isInstalled ? (
-                    <Chip>{t("common.installed")}</Chip>
-                  ) : (
-                    <Chip tone="muted">{t("common.notInstalled")}</Chip>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="home-selectors">
-              <SelectField
-                label={t("home.chooseAccount")}
-                value={activeAccount?.id ?? ""}
-                disabled={game.running}
-                onChange={(id) => (id ? void setActiveAccount(id) : onNavigate("accounts"))}
-                options={
-                  accounts.length
-                    ? accounts.map((account) => ({
-                        value: account.id,
-                        label: `${account.name} · ${account.kind === "microsoft" ? t("accounts.microsoft") : account.kind === "elyby" ? t("accounts.elyby") : t("accounts.offline")}`,
-                      }))
-                    : [{ value: "", label: t("home.noAccount") }]
-                }
-              />
-              <SelectField
-                label={t("home.chooseVersion")}
-                value={selectedVersion}
-                disabled={game.running || versionOptions.length === 0}
-                onChange={setSelectedVersion}
-                options={
-                  selectedVersion && !versionOptions.some((option) => option.value === selectedVersion)
-                    ? [{ value: selectedVersion, label: selectedVersion }, ...versionOptions]
-                    : versionOptions.length
-                      ? versionOptions
-                      : [{ value: "", label: t("common.loading") }]
-                }
-              />
-              <div className="home-last-played">
-                <span>{t("home.lastPlayed")}</span>
-                <strong>
-                  {activeProfile?.lastPlayed
-                    ? relativeTime(activeProfile.lastPlayed)
-                    : t("home.neverPlayed")}
-                </strong>
-              </div>
-            </div>
+      <div className="home-stage">
+        <div className="home-stage__inner">
+          <h1 className="home-stage__title">
+            {activeProfile ? activeProfile.name : t("home.quickPlay")}
+          </h1>
+          <div className="home-stage__line">
+            <span>{selectedVersion || t("home.chooseVersion")}</span>
+            <span className="home-stage__dot" aria-hidden="true" />
+            <span>{loaderName}</span>
+            <span className="home-stage__dot" aria-hidden="true" />
+            <span>{isInstalled ? t("common.installed") : t("common.notInstalled")}</span>
           </div>
-
+          {activeProfile?.lastPlayed && (
+            <div className="home-stage__hint">
+              {t("home.lastPlayed")} · {relativeTime(activeProfile.lastPlayed)}
+            </div>
+          )}
           {isDesktop && javaAvailable === false && javaMajor !== null && (
             <div className="home-java-callout">
               <div>
@@ -339,154 +323,86 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
               </Button>
             </div>
           )}
+        </div>
+      </div>
 
-          <div className="hero__center">
-            <button
-              type="button"
-              className={`home-launch${game.running ? " home-launch--running" : ""}`}
-              onClick={() => void handlePlay()}
-              disabled={busy}
-              aria-label={playLabel}
-            >
-              <span className="home-launch__symbol">
-                {busy ? (
-                  <span className="btn__spinner" />
-                ) : (
-                  <Icon name={game.running ? "stop" : "play"} />
-                )}
-              </span>
-              <span className="home-launch__copy">
-                <strong>{playLabel}</strong>
-                <small>{selectedVersion || t("home.chooseVersion")}</small>
-              </span>
-              <span className="home-launch__hint">
-                {game.running
-                  ? t("home.running")
-                  : isInstalled
-                    ? t("status.ready")
-                    : t("home.needsInstall")}
-              </span>
-            </button>
-          </div>
-
-          <div className="hero__foot">
-            <div className="hero__progress">
-              {installTask ? (
+      <div className="home-dock">
+        <div className="home-dock__left">
+          <button
+            type="button"
+            className={`home-play${game.running ? " home-play--running" : ""}`}
+            onClick={() => void handlePlay()}
+            disabled={busy}
+            aria-label={playLabel}
+          >
+            {busy ? (
+              <span className="btn__spinner" />
+            ) : (
+              <Icon name={game.running ? "stop" : "play"} size={14} />
+            )}
+            <span>{playLabel}</span>
+          </button>
+          <div className="home-dock__status">
+            {installTask ? (
+              <div style={{ width: "100%" }}>
                 <ProgressBar
                   value={installTask.current}
                   total={installTask.total}
                   label={
-                    <>
-                      <span>
-                        {t("versions.inProgress", { version: selectedVersion })} · {installTask.message}
-                      </span>
-                      <span>
-                        {formatMb(Math.round(installTask.bytes / (1024 * 1024)))} /{" "}
-                        {formatMb(Math.round(installTask.totalBytes / (1024 * 1024)))}
-                      </span>
-                    </>
+                    <span>
+                      {t("versions.inProgress", { version: selectedVersion })} · {percent}%
+                    </span>
                   }
                 />
-              ) : (
-                <div style={{ fontSize: 11.5, color: "var(--silver-500)" }}>
-                  {selectedVersion && !isInstalled
-                    ? t("home.needsInstall")
-                    : game.running && game.session
-                      ? `${t("home.running")} · pid ${game.session.pid}`
-                      : `${settings ? formatMb(settings.maxRamMb) : "—"} ${t("status.ram")}`}
-                </div>
-              )}
-            </div>
-            <div className="hero__actions">
-              <Button size="sm" variant="ghost" icon="users" onClick={() => onNavigate("profiles")}>
-                {t("home.changeProfile")}
-              </Button>
-              <Button size="sm" variant="ghost" icon="book" onClick={() => onNavigate("library")}>
-                {t("nav.library")}
-              </Button>
-              <Button size="sm" variant="ghost" icon="terminal" onClick={() => onNavigate("logs")}>
-                {t("nav.logs")}
-              </Button>
-            </div>
+              </div>
+            ) : (
+              <span>
+                {game.running
+                  ? `${t("home.running")}${game.session ? ` · pid ${game.session.pid}` : ""}`
+                  : `${settings ? formatMb(settings.maxRamMb) : "—"} ${t("status.ram")} · ${
+                      javaMajor ? `Java ${javaMajor}` : t("common.none")
+                    }`}
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="stack">
-          <Panel title={t("home.chronicle")}>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.latestRelease")}</span>
-              <span className="stat-row__value">{manifest?.latest.release ?? "—"}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.latestSnapshot")}</span>
-              <span className="stat-row__value">{manifest?.latest.snapshot ?? "—"}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.installedVersions")}</span>
-              <span className="stat-row__value">{installed.length}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("nav.accounts")}</span>
-              <span className="stat-row__value">{accounts.length}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("profiles.created")}</span>
-              <span className="stat-row__value">{formatDate(activeProfile?.createdAt)}</span>
-            </div>
-          </Panel>
-
-          <Panel title={t("home.system")}>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.totalRam")}</span>
-              <span className="stat-row__value">{system ? formatMb(system.totalRamMb) : "—"}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.freeRam")}</span>
-              <span className="stat-row__value">
-                {system ? formatMb(system.availableRamMb) : "—"}
-              </span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("home.cpu")}</span>
-              <span className="stat-row__value">{system?.cpuThreads ?? "—"}</span>
-            </div>
-            <div className="stat-row">
-              <span className="stat-row__key">{t("status.java")}</span>
-              <span className="stat-row__value">
-                {javaMajor ? `Java ${javaMajor}` : "—"}
-              </span>
-            </div>
-          </Panel>
+        <div className="home-dock__fields">
+          <SelectField
+            label={t("home.chooseAccount")}
+            value={activeAccount?.id ?? ""}
+            disabled={game.running}
+            onChange={(id) => (id ? void setActiveAccount(id) : onNavigate("accounts"))}
+            options={
+              accounts.length
+                ? accounts.map((account) => ({
+                    value: account.id,
+                    label: `${account.name} · ${
+                      account.kind === "microsoft"
+                        ? t("accounts.microsoft")
+                        : account.kind === "elyby"
+                          ? t("accounts.elyby")
+                          : t("accounts.offline")
+                    }`,
+                  }))
+                : [{ value: "", label: t("home.noAccount") }]
+            }
+          />
+          <SelectField
+            label={t("home.chooseVersion")}
+            value={selectedVersion}
+            disabled={game.running || versionOptions.length === 0}
+            onChange={setSelectedVersion}
+            options={
+              selectedVersion && !versionOptions.some((option) => option.value === selectedVersion)
+                ? [{ value: selectedVersion, label: selectedVersion }, ...versionOptions]
+                : versionOptions.length
+                  ? versionOptions
+                  : [{ value: "", label: t("common.loading") }]
+            }
+          />
         </div>
       </div>
-
-      {profiles.length > 0 && (
-        <section className="build-strip" aria-label={t("home.builds")}>
-          {profiles.map((profile) => {
-            const isActive = profile.id === activeProfileId;
-            const loader = profile.loader && profile.loader !== "vanilla" ? profile.loader : null;
-            return (
-              <button
-                key={profile.id}
-                type="button"
-                className={`build-card${isActive ? " is-active" : ""}`}
-                aria-pressed={isActive}
-                disabled={game.running}
-                onClick={() => void selectBuild(profile)}
-              >
-                <span className="build-card__name">{profile.name}</span>
-                <span className="build-card__meta">
-                  {profile.mcVersion}
-                  {loader ? ` · ${loader}` : ""}
-                </span>
-                <span className="build-card__foot">
-                  {profile.installedVersion ? t("common.installed") : t("common.notInstalled")}
-                </span>
-              </button>
-            );
-          })}
-        </section>
-      )}
     </div>
   );
 }
