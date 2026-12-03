@@ -202,7 +202,7 @@ pub fn load(app: &AppHandle) -> Settings {
     if !path.exists() {
         return Settings::default();
     }
-    match paths::read_json::<Settings>(&path) {
+    match paths::read_json_recovering::<Settings>(&path) {
         Ok(mut settings) => {
             let needs_migration = settings.schema < 2;
             if needs_migration {
@@ -220,8 +220,10 @@ pub fn load(app: &AppHandle) -> Settings {
             settings
         }
         Err(err) => {
-            // A corrupt settings file must not brick the launcher.
+            // A corrupt settings file must not brick the launcher, but the
+            // damaged copy is kept in case it can be repaired by hand.
             eprintln!("settings.json could not be read ({err}); using defaults");
+            let _ = paths::quarantine(&path);
             Settings::default()
         }
     }
@@ -230,7 +232,9 @@ pub fn load(app: &AppHandle) -> Settings {
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
     let mut copy = settings.clone();
     copy.clamp();
-    paths::write_json(&settings_path(app)?, &copy)
+    // Keeps the previous readable copy as settings.json.bak, so one bad write
+    // cannot lose Java, RAM and account settings.
+    paths::write_json_with_backup(&settings_path(app)?, &copy)
 }
 
 impl Settings {

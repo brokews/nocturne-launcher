@@ -150,6 +150,8 @@ export interface InstalledVersion {
   mcVersion: string | null;
   loader: string | null;
   loaderVersion: string | null;
+  /** True only when the game jar this version launches is really on disk. */
+  complete: boolean;
   sizeBytes: number;
   modifiedAt: string | null;
 }

@@ -215,27 +215,24 @@ pub fn scan(directory: &Path) -> Vec<LocalMod> {
 }
 
 fn resolve_in(directory: &Path, file_name: &str) -> Result<PathBuf> {
-    let safe = paths::sanitize_segment(file_name);
-    paths::ensure_within(directory, Path::new(&safe))
+    paths::join_child(directory, file_name)
 }
 
 pub fn set_enabled(directory: &Path, file_name: &str, enabled: bool) -> Result<()> {
     let source = resolve_in(directory, file_name)?;
-    if !source.exists() {
+    if !source.is_file() {
         return Err(AppError::msg("That file is no longer there"));
     }
-    let target = if enabled {
-        let name = file_name.trim_end_matches(".disabled").to_string();
-        paths::ensure_within(directory, Path::new(&paths::sanitize_segment(&name)))?
+    let base = file_name.trim_end_matches(".disabled");
+    let target_name = if enabled {
+        base.to_string()
     } else {
-        if file_name.ends_with(".disabled") {
-            return Ok(());
-        }
-        paths::ensure_within(
-            directory,
-            Path::new(&paths::sanitize_segment(&format!("{file_name}.disabled"))),
-        )?
+        format!("{base}.disabled")
     };
+    let target = resolve_in(directory, &target_name)?;
+    if target == source {
+        return Ok(());
+    }
     if target.exists() {
         return Err(AppError::msg(format!(
             "Cannot rename: {} already exists",
@@ -248,7 +245,7 @@ pub fn set_enabled(directory: &Path, file_name: &str, enabled: bool) -> Result<(
 
 pub fn remove(directory: &Path, file_name: &str) -> Result<()> {
     let path = resolve_in(directory, file_name)?;
-    if path.exists() {
+    if path.is_file() {
         std::fs::remove_file(&path)?;
     }
     Ok(())
@@ -265,9 +262,15 @@ pub fn import_files(directory: &Path, sources: &[String]) -> Result<Vec<String>>
         let Some(name) = from.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
-        let target = paths::ensure_within(directory, Path::new(&paths::sanitize_segment(&name)))?;
+        // The file keeps its own name, including spaces and non-Latin letters,
+        // because the game and Modrinth identify a mod by its file name.
+        let safe = paths::safe_file_name(&name)?;
+        let target = paths::ensure_within(directory, Path::new(&safe))?;
+        if from == target {
+            continue;
+        }
         std::fs::copy(&from, &target)?;
-        copied.push(name);
+        copied.push(safe);
     }
     Ok(copied)
 }

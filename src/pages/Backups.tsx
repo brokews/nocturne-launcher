@@ -49,9 +49,16 @@ export function BackupsPage() {
       confirmLabel: t("backups.restore"),
     });
     if (!ok) return;
+    // Choosing cancel keeps every file that is already in the folder and
+    // restores only what is missing.
+    const overwrite = await askConfirm({
+      title: t("backups.overwriteTitle"),
+      message: t("backups.overwriteMessage"),
+      confirmLabel: t("backups.overwrite"),
+    });
     setBusy(true);
     try {
-      const count = await api.restoreBackup(entry.fileName, activeProfile.id);
+      const count = await api.restoreBackup(entry.fileName, activeProfile.id, overwrite);
       notify(t("backups.restored", { count }), "success");
     } catch (cause) {
       notify(errorMessage(cause), "error");

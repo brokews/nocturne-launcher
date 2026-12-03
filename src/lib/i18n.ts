@@ -309,6 +309,12 @@ const D: Record<string, Pair> = {
     "Files are restored only where nothing exists yet; existing files are never overwritten.",
     "Файлы восстанавливаются только туда, где их ещё нет; существующие не перезаписываются.",
   ],
+  "backups.overwriteTitle": ["Overwrite existing files?", "Перезаписать существующие файлы?"],
+  "backups.overwriteMessage": [
+    "Cancel keeps every file already in the profile folder and restores only what is missing.",
+    "Отмена оставит все файлы в папке профиля как есть и восстановит только отсутствующие.",
+  ],
+  "backups.overwrite": ["Overwrite", "Перезаписать"],
   "backups.empty": ["No backups yet", "Резервных копий пока нет"],
   "backups.created": ["Backup created", "Копия создана"],
   "backups.restored": ["{count} files restored", "Восстановлено файлов: {count}"],

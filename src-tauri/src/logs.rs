@@ -2,7 +2,7 @@
 //! and the redaction pass that keeps tokens out of anything we write or show.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
@@ -122,20 +122,23 @@ pub fn list(app: &AppHandle) -> Result<Vec<LogFile>> {
     Ok(out)
 }
 
-/// Reads a log file by name. The name is validated so only files inside the
-/// logs directory can be read.
-pub fn read(app: &AppHandle, name: &str) -> Result<String> {
+/// Resolves a log file name inside the logs folder, refusing anything that is
+/// really a path.
+fn log_path(app: &AppHandle, name: &str) -> Result<PathBuf> {
     let dir = paths::logs_dir(app)?;
-    let safe = paths::sanitize_segment(name);
-    let path: PathBuf = paths::ensure_within(&dir, Path::new(&safe))?;
-    let text = std::fs::read_to_string(&path)?;
-    Ok(redact(&text))
+    paths::join_child(&dir, name)
+}
+
+/// Reads a log file by name. Game output is not always valid UTF-8, so the
+/// bytes are decoded lossily instead of failing the whole read.
+pub fn read(app: &AppHandle, name: &str) -> Result<String> {
+    let path = log_path(app, name)?;
+    let bytes = std::fs::read(&path)?;
+    Ok(redact(&String::from_utf8_lossy(&bytes)))
 }
 
 pub fn save(app: &AppHandle, name: &str, contents: &str) -> Result<PathBuf> {
-    let dir = paths::logs_dir(app)?;
-    let safe = paths::sanitize_segment(name);
-    let path = paths::ensure_within(&dir, Path::new(&safe))?;
+    let path = log_path(app, name)?;
     paths::write_atomic(&path, contents.as_bytes())?;
     Ok(path)
 }

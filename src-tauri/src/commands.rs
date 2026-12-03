@@ -216,7 +216,12 @@ pub fn update_profile(app: AppHandle, state: State<'_, AppState>, profile: Profi
 }
 
 #[tauri::command]
-pub fn delete_profile(app: AppHandle, state: State<'_, AppState>, id: String, delete_files: bool) -> Result<()> {
+pub async fn delete_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    delete_files: bool,
+) -> Result<()> {
     let removed = {
         let mut store = lock(&state.profiles);
         let index = store
@@ -233,17 +238,25 @@ pub fn delete_profile(app: AppHandle, state: State<'_, AppState>, id: String, de
     state.save_profiles(&app)?;
 
     if delete_files && removed.isolated {
-        let dir = paths::profiles_dir(&app)?.join(paths::sanitize_segment(&removed.id));
+        let root = paths::profiles_dir(&app)?;
+        let dir = root.join(paths::sanitize_segment(&removed.id));
         if dir.exists() {
-            let target = paths::ensure_within(&paths::profiles_dir(&app)?, &dir)?;
-            std::fs::remove_dir_all(target)?;
+            let target = paths::ensure_within(&root, &dir)?;
+            // A game folder can hold tens of thousands of files; it is removed
+            // on a blocking thread so the window stays responsive.
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                std::fs::remove_dir_all(target)?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| AppError::msg(format!("Removing the profile folder failed: {e}")))??;
         }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn clone_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Profile> {
+pub async fn clone_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Profile> {
     let source = {
         let store = lock(&state.profiles);
         store
@@ -264,8 +277,9 @@ pub fn clone_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> 
         let source_dir = paths::profiles_dir(&app)?.join(paths::sanitize_segment(&source.id));
         let target_dir = paths::profiles_dir(&app)?.join(paths::sanitize_segment(&copy.id));
         if source_dir.exists() {
-            let budget = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(20_000));
-            copy_tree(&source_dir, &target_dir, &budget)?;
+            tokio::task::spawn_blocking(move || copy_tree_guarded(&source_dir, &target_dir))
+                .await
+                .map_err(|e| AppError::msg(format!("Copying the profile failed: {e}")))??;
         }
     }
 
@@ -277,29 +291,51 @@ pub fn clone_profile(app: AppHandle, state: State<'_, AppState>, id: String) -> 
     Ok(copy)
 }
 
-fn copy_tree(
-    source: &Path,
-    target: &Path,
-    budget: &std::sync::Arc<std::sync::atomic::AtomicU32>,
-) -> Result<()> {
-    use std::sync::atomic::Ordering;
-    if budget.load(Ordering::Relaxed) == 0 {
-        return Ok(());
+struct CopyBudget {
+    files_left: u32,
+    bytes_left: u64,
+}
+
+/// Copies a profile folder with hard limits, and removes the partial copy when
+/// a limit is hit: a half-copied profile must never appear in the list.
+fn copy_tree_guarded(source: &Path, target: &Path) -> Result<()> {
+    let mut budget = CopyBudget {
+        files_left: 200_000,
+        bytes_left: 8 * 1024 * 1024 * 1024,
+    };
+    let result = copy_tree(source, target, &mut budget);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(target);
+    }
+    result
+}
+
+fn copy_tree(source: &Path, target: &Path, budget: &mut CopyBudget) -> Result<()> {
+    if budget.files_left == 0 {
+        return Err(AppError::msg(
+            "This profile holds more than 200000 files, which is too many to copy. Remove game caches or copy the folder by hand.",
+        ));
     }
     paths::ensure_dir(target)?;
     for entry in std::fs::read_dir(source)?.flatten() {
-        if budget.fetch_sub(1, Ordering::Relaxed) == 0 {
-            return Ok(());
-        }
         let from = entry.path();
         let Some(name) = from.file_name() else { continue };
+        // Screenshots are never needed for a working copy of a profile.
+        if name.to_string_lossy().eq_ignore_ascii_case("screenshots") {
+            continue;
+        }
         let to = target.join(name);
-        if from.is_dir() {
-            if name.to_string_lossy() == "screenshots" {
-                continue;
-            }
+        let Ok(meta) = entry.metadata() else { continue };
+        budget.files_left = budget.files_left.saturating_sub(1);
+        if meta.is_dir() {
             copy_tree(&from, &to, budget)?;
-        } else {
+        } else if meta.is_file() {
+            if meta.len() > budget.bytes_left {
+                return Err(AppError::msg(
+                    "This profile is larger than 8 GB, which is too much to copy at once.",
+                ));
+            }
+            budget.bytes_left -= meta.len();
             std::fs::copy(&from, &to)?;
         }
     }
@@ -420,7 +456,9 @@ pub async fn complete_microsoft_login(
     state.tasks.finish(&task_id);
 
     let profile = accounts::login_with_ms(&state.http, &tokens.access_token).await?;
-    if !profile.owns_minecraft {
+    // `None` means the entitlement list could not be read; that is not the same
+    // as "does not own Minecraft", so it does not block the account.
+    if profile.owns_minecraft == Some(false) {
         return Err(AppError::msg(
             "This Microsoft account does not own Minecraft Java Edition, so it cannot be used to play online.",
         ));
@@ -435,7 +473,7 @@ pub async fn complete_microsoft_login(
         refresh_token: Some(tokens.refresh_token),
         xuid: profile.xuid,
         expires_at: Some(profile.expires_at),
-        owns_minecraft: Some(profile.owns_minecraft),
+        owns_minecraft: profile.owns_minecraft,
         skin_model: if profile.skin_model.is_empty() {
             "classic".into()
         } else {
@@ -505,10 +543,17 @@ pub async fn version_manifest(
 }
 
 #[tauri::command]
-pub fn installed_versions(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<InstalledVersion>> {
+pub async fn installed_versions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<InstalledVersion>> {
     let settings = state.settings_snapshot();
     let mc_root = paths::minecraft_root(&app, &settings)?;
-    Ok(install::installed_versions(&mc_root))
+    // Reading hundreds of version folders and their sizes takes long enough to
+    // notice, so it runs off the command thread.
+    tokio::task::spawn_blocking(move || install::installed_versions(&mc_root))
+        .await
+        .map_err(|e| AppError::msg(format!("Reading the installed versions failed: {e}")))
 }
 
 #[tauri::command]
@@ -642,15 +687,23 @@ pub async fn repair_game(
 }
 
 #[tauri::command]
-pub fn delete_version(app: AppHandle, state: State<'_, AppState>, version_id: String) -> Result<()> {
+pub async fn delete_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version_id: String,
+) -> Result<()> {
     let settings = state.settings_snapshot();
     let mc_root = paths::minecraft_root(&app, &settings)?;
     let dir = install::version_dir(&mc_root, &version_id);
     let target = paths::ensure_within(&mc_root.join("versions"), &dir)?;
-    if target.exists() {
-        std::fs::remove_dir_all(target)?;
-    }
-    Ok(())
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        if target.exists() {
+            std::fs::remove_dir_all(target)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::msg(format!("Removing the version failed: {e}")))?
 }
 
 #[tauri::command]
@@ -670,8 +723,13 @@ pub async fn launch_game(
 }
 
 #[tauri::command]
-pub async fn launch_quick(app: AppHandle, state: State<'_, AppState>, version_id: String) -> Result<u32> {
-    launch::launch_quick(&app, &state, &version_id).await
+pub async fn launch_quick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version_id: String,
+    account_id: Option<String>,
+) -> Result<u32> {
+    launch::launch_quick(&app, &state, &version_id, account_id.as_deref()).await
 }
 
 #[tauri::command]
@@ -739,9 +797,9 @@ pub async fn java_requirement(
     app: AppHandle,
     state: State<'_, AppState>,
     mc_version: String,
-) -> u32 {
+) -> Result<u32> {
     let settings = state.settings_snapshot();
-    java::required_major_for(&app, &settings, &state.http, &mc_version).await
+    Ok(java::required_major_for(&app, &settings, &state.http, &mc_version).await)
 }
 
 // ---------------------------------------------------------------------------
@@ -770,7 +828,7 @@ fn content_dir(app: &AppHandle, settings: &Settings, profile: &Profile, kind: &s
 }
 
 #[tauri::command]
-pub fn scan_content(
+pub async fn scan_content(
     app: AppHandle,
     state: State<'_, AppState>,
     profile_id: String,
@@ -779,7 +837,11 @@ pub fn scan_content(
     let settings = state.settings_snapshot();
     let profile = profile_by_id(&state, &profile_id)?;
     let game_dir = profiles::game_dir(&app, &settings, &profile)?;
-    Ok(mods::scan_kind(&game_dir, &kind))
+    // Reading mod metadata means opening every jar, which is slow enough to be
+    // kept off the command thread.
+    tokio::task::spawn_blocking(move || mods::scan_kind(&game_dir, &kind))
+        .await
+        .map_err(|e| AppError::msg(format!("Scanning the content folder failed: {e}")))
 }
 
 #[tauri::command]
@@ -812,7 +874,7 @@ pub fn delete_content(
 }
 
 #[tauri::command]
-pub fn import_content(
+pub async fn import_content(
     app: AppHandle,
     state: State<'_, AppState>,
     profile_id: String,
@@ -827,7 +889,9 @@ pub fn import_content(
         ));
     }
     let dir = content_dir(&app, &settings, &profile, &kind)?;
-    mods::import_files(&dir, &sources)
+    tokio::task::spawn_blocking(move || mods::import_files(&dir, &sources))
+        .await
+        .map_err(|e| AppError::msg(format!("Copying the content files failed: {e}")))?
 }
 
 // ---------------------------------------------------------------------------
@@ -990,11 +1054,19 @@ pub async fn restore_backup(
     state: State<'_, AppState>,
     file_name: String,
     profile_id: String,
+    overwrite: Option<bool>,
 ) -> Result<u32> {
     let settings = state.settings_snapshot();
     let profile = profile_by_id(&state, &profile_id)?;
     let game_dir = profiles::game_dir(&app, &settings, &profile)?;
-    backup::restore(&app, &settings, &file_name, &game_dir).await
+    backup::restore(
+        &app,
+        &settings,
+        &file_name,
+        &game_dir,
+        overwrite.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]

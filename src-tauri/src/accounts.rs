@@ -120,11 +120,20 @@ pub fn load(app: &AppHandle) -> AccountStore {
     if !path.exists() {
         return AccountStore::default();
     }
-    paths::read_json::<AccountStore>(&path).unwrap_or_default()
+    // A damaged accounts.json falls back to the last good copy: losing the
+    // account list would mean signing in to everything again.
+    match paths::read_json_recovering::<AccountStore>(&path) {
+        Ok(store) => store,
+        Err(err) => {
+            eprintln!("accounts.json could not be read ({err}); keeping the file for repair");
+            let _ = paths::quarantine(&path);
+            AccountStore::default()
+        }
+    }
 }
 
 pub fn save(app: &AppHandle, store: &AccountStore) -> Result<()> {
-    paths::write_json(&store_path(app)?, store)
+    paths::write_json_with_backup(&store_path(app)?, store)
 }
 
 /// Vanilla-style offline UUID: md5("OfflinePlayer:<name>") with the RFC 4122
@@ -347,9 +356,21 @@ pub async fn refresh(
     let status = response.status();
     let body: serde_json::Value = response.json().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(AppError::msg(
-            "The Microsoft session has expired. Sign in again.",
-        ));
+        // Only a rejected grant means the session is really gone; anything else
+        // (a proxy, an outage) must not send the user back to the sign-in page.
+        let error_code = body["error"].as_str().unwrap_or_default();
+        if status == reqwest::StatusCode::BAD_REQUEST
+            || status == reqwest::StatusCode::UNAUTHORIZED
+        {
+            if error_code == "invalid_grant" || error_code == "interaction_required" {
+                return Err(AppError::msg(
+                    "The Microsoft session has expired. Sign in again.",
+                ));
+            }
+        }
+        return Err(AppError::msg(format!(
+            "Microsoft did not refresh the session ({status}). Check the connection and try again, or sign in again if this repeats."
+        )));
     }
     Ok(MsTokens {
         access_token: body["access_token"].as_str().unwrap_or_default().to_string(),
@@ -371,7 +392,31 @@ pub struct McProfile {
     pub xuid: Option<String>,
     pub skin_url: Option<String>,
     pub skin_model: String,
-    pub owns_minecraft: bool,
+    /// `None` when the entitlement list could not be read: a network failure is
+    /// not evidence that the account has no licence.
+    pub owns_minecraft: Option<bool>,
+}
+
+/// Reads the entitlement list. Only an answer from the service counts: a
+/// network error or an unreadable body returns `None` instead of "not owned".
+async fn check_entitlements(client: &reqwest::Client, access_token: &str) -> Option<bool> {
+    let response = client
+        .get(MC_ENTITLEMENTS_URL)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value: serde_json::Value = response.json().await.ok()?;
+    let items = value["items"].as_array()?;
+    Some(items.iter().any(|item| {
+        matches!(
+            item["name"].as_str(),
+            Some("game_minecraft") | Some("product_minecraft")
+        )
+    }))
 }
 
 fn xsts_message(code: i64) -> &'static str {
@@ -441,9 +486,9 @@ pub async fn login_with_ms(client: &reqwest::Client, ms_access: &str) -> Result<
     let login_status = login_response.status();
     let login: serde_json::Value = login_response.json().await.unwrap_or_default();
     if !login_status.is_success() {
-        return Err(AppError::msg(
-            "Minecraft services refused the login. The account may not own Minecraft Java Edition.",
-        ));
+        return Err(AppError::msg(format!(
+            "Minecraft services refused the sign-in ({login_status}). The account may not own Minecraft Java Edition, or the sign-in has to be repeated."
+        )));
     }
     let access_token = login["access_token"]
         .as_str()
@@ -451,29 +496,9 @@ pub async fn login_with_ms(client: &reqwest::Client, ms_access: &str) -> Result<
         .to_string();
     let expires_at = chrono::Utc::now().timestamp() + login["expires_in"].as_i64().unwrap_or(86400);
 
-    // 4. Ownership
-    let entitlements = client
-        .get(MC_ENTITLEMENTS_URL)
-        .bearer_auth(&access_token)
-        .send()
-        .await;
-    let owns_minecraft = match entitlements {
-        Ok(response) => match response.json::<serde_json::Value>().await {
-            Ok(value) => value["items"]
-                .as_array()
-                .map(|items| {
-                    items.iter().any(|item| {
-                        matches!(
-                            item["name"].as_str(),
-                            Some("game_minecraft") | Some("product_minecraft")
-                        )
-                    })
-                })
-                .unwrap_or(false),
-            Err(_) => false,
-        },
-        Err(_) => false,
-    };
+    // 4. Ownership. A failure here says nothing about the licence: the profile
+    // request below is the authoritative answer (404 means no Minecraft).
+    let owns_minecraft = check_entitlements(client, &access_token).await;
 
     // 5. Profile (name, uuid, skin)
     let profile_response = client
@@ -533,7 +558,27 @@ pub async fn ensure_valid(
         .clone()
         .filter(|t| !t.is_empty())
         .ok_or_else(|| AppError::msg("This account has no stored session. Sign in again."))?;
-    let tokens = refresh(client, client_id, &refresh_token).await?;
+    let tokens = match refresh(client, client_id, &refresh_token).await {
+        Ok(tokens) => tokens,
+        Err(err) => {
+            // A connection problem is not proof that the session expired: keep
+            // using the token we already have instead of forcing a new sign-in.
+            if matches!(&err, AppError::Http(_)) {
+                let usable = account
+                    .access_token
+                    .as_deref()
+                    .map(|token| !token.is_empty())
+                    .unwrap_or(false);
+                if usable {
+                    return Ok(());
+                }
+                return Err(AppError::msg(
+                    "Microsoft could not be reached and this account has no usable session. Check the connection and try again.",
+                ));
+            }
+            return Err(err);
+        }
+    };
     let profile = login_with_ms(client, &tokens.access_token).await?;
     account.access_token = Some(profile.access_token);
     account.refresh_token = Some(tokens.refresh_token);
@@ -541,7 +586,7 @@ pub async fn ensure_valid(
     account.name = profile.name;
     account.uuid = profile.uuid;
     account.xuid = profile.xuid;
-    account.owns_minecraft = Some(profile.owns_minecraft);
+    account.owns_minecraft = profile.owns_minecraft;
     account.skin_model = profile.skin_model;
     Ok(())
 }

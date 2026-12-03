@@ -260,6 +260,16 @@ pub async fn required_major_for(
         .unwrap_or(fallback)
 }
 
+/// Picks the closest runtime that is still new enough: an exact match first,
+/// then the smallest newer major, so a machine that only has Java 25 can still
+/// run Minecraft 1.21 instead of insisting on exactly Java 21.
+pub fn pick_runtime<'a>(runtimes: &'a [JavaInfo], required: u32) -> Option<&'a JavaInfo> {
+    runtimes
+        .iter()
+        .filter(|info| info.major >= required)
+        .min_by_key(|info| info.major)
+}
+
 /// Installs the official Mojang runtime for the requested Java major version
 /// into `<minecraft>/runtime`, exactly where the official launcher keeps it.
 pub async fn install_runtime(
@@ -376,12 +386,34 @@ pub async fn install_runtime(
 
 #[cfg(test)]
 mod tests {
-    use super::required_major;
+    use super::{pick_runtime, required_major, JavaInfo};
+
+    fn runtime(major: u32) -> JavaInfo {
+        JavaInfo {
+            path: format!("C:/java/{major}/bin/java.exe"),
+            version: format!("{major}.0"),
+            major,
+            vendor: "Test".into(),
+            arch: "x86_64".into(),
+            source: "scan".into(),
+        }
+    }
 
     #[test]
     fn chooses_java_from_minecraft_generation() {
         assert_eq!(required_major("1.21.11"), 21);
         assert_eq!(required_major("1.20.4"), 17);
+        assert_eq!(required_major("1.16.5"), 8);
         assert_eq!(required_major("26.1"), 25);
+    }
+
+    #[test]
+    fn picks_the_closest_runtime_that_is_new_enough() {
+        let mut runtimes = vec![runtime(8), runtime(21), runtime(25)];
+        runtimes.sort_by(|a, b| b.major.cmp(&a.major));
+        assert_eq!(pick_runtime(&runtimes, 21).map(|info| info.major), Some(21));
+        assert_eq!(pick_runtime(&runtimes, 22).map(|info| info.major), Some(25));
+        assert_eq!(pick_runtime(&runtimes, 8).map(|info| info.major), Some(8));
+        assert!(pick_runtime(&runtimes, 26).is_none());
     }
 }

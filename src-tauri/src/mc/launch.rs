@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::accounts::Account;
 use crate::error::{AppError, Result};
@@ -36,11 +36,28 @@ pub struct LaunchInput<'a> {
     pub profile: &'a Profile,
     pub account: &'a Account,
     pub version: &'a VersionJson,
+    /// The inheritance chain, oldest first. Loader profiles have no game jar of
+    /// their own, so the jar is taken from the closest version that has one.
+    pub chain: &'a [VersionJson],
     pub version_id: &'a str,
     pub mc_root: &'a Path,
     pub game_dir: &'a Path,
     pub java_path: &'a Path,
     pub server_address: Option<&'a str>,
+}
+
+/// Windows refuses a command line longer than 32767 characters; NOCTURNE stops
+/// a little earlier so the error is ours instead of CreateProcess's.
+const WINDOWS_COMMAND_LINE_LIMIT: usize = 32_000;
+
+/// Roughly what `CreateProcessW` receives: the quoted executable plus every
+/// quoted argument separated by one space.
+fn command_line_length(executable: &Path, args: &[String]) -> usize {
+    let mut total = executable.to_string_lossy().len() + 3;
+    for arg in args {
+        total += arg.len() + 3;
+    }
+    total
 }
 
 fn substitute(template: &str, vars: &HashMap<&str, String>) -> String {
@@ -173,8 +190,12 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
 
     // Classpath: every allowed library plus the game jar. Loader metadata often
     // has no `downloads` block, so derive its Maven path from the coordinates.
+    // A library that is listed but missing on disk is an error: starting the
+    // game without it always ends in a crash the user cannot act on.
     let libraries_root = input.mc_root.join("libraries");
     let mut classpath_entries: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut missing: Vec<String> = Vec::new();
     for library in &input.version.libraries {
         if !version_json::rules_allow(&library.rules, &features) {
             continue;
@@ -183,22 +204,46 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
             continue;
         };
         let full = paths::ensure_within(&libraries_root, Path::new(&relative))?;
+        let text = full.to_string_lossy().to_string();
+        let key = text.to_lowercase();
+        if seen.contains(&key) {
+            continue;
+        }
         if full.is_file() {
-            classpath_entries.push(full.to_string_lossy().to_string());
+            seen.insert(key);
+            classpath_entries.push(text);
+        } else {
+            missing.push(library.name.clone());
         }
     }
-    if input.version.main_class.starts_with("net.fabricmc.loader.")
-        && !classpath_entries.iter().any(|entry| {
-            entry.replace('\\', "/").contains("/net/fabricmc/fabric-loader/")
-        })
-    {
-        return Err(AppError::msg(
-            "The Fabric loader library is missing from this installation. Open Versions → Installed and choose Repair for this Fabric version.",
-        ));
+    missing.sort();
+    missing.dedup();
+    if !missing.is_empty() {
+        let shown: Vec<String> = missing.iter().take(4).cloned().collect();
+        let extra = missing.len().saturating_sub(shown.len());
+        return Err(AppError::msg(format!(
+            "{} librar{} missing from this installation: {}{}. Open Versions -> Installed and choose Repair.",
+            missing.len(),
+            if missing.len() == 1 { "y is" } else { "ies are" },
+            shown.join(", "),
+            if extra > 0 {
+                format!(" and {extra} more")
+            } else {
+                String::new()
+            }
+        )));
     }
-    let client_jar = install::version_dir(input.mc_root, input.version_id)
-        .join(format!("{}.jar", paths::sanitize_segment(input.version_id)));
-    classpath_entries.push(client_jar.to_string_lossy().to_string());
+
+    let client_jar = install::client_jar(input.mc_root, input.chain).ok_or_else(|| {
+        AppError::msg(format!(
+            "The Minecraft game jar for {} is missing from this installation. Install or repair the version first.",
+            input.version_id
+        ))
+    })?;
+    let client_jar_text = client_jar.to_string_lossy().to_string();
+    if seen.insert(client_jar_text.to_lowercase()) {
+        classpath_entries.push(client_jar_text);
+    }
     let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath = classpath_entries.join(separator);
 
@@ -371,6 +416,15 @@ pub fn prepare(input: LaunchInput<'_>) -> Result<PreparedLaunch> {
     args.push(input.version.main_class.clone());
     args.extend(game_args);
 
+    if cfg!(windows) {
+        let length = command_line_length(input.java_path, &args);
+        if length > WINDOWS_COMMAND_LINE_LIMIT {
+            return Err(AppError::msg(format!(
+                "The launch command would be {length} characters long, over the {WINDOWS_COMMAND_LINE_LIMIT} Windows accepts. Shorten the Minecraft folder path or remove some libraries."
+            )));
+        }
+    }
+
     Ok(PreparedLaunch {
         java: input.java_path.to_path_buf(),
         args,
@@ -406,7 +460,12 @@ pub async fn launch(
 }
 
 /// Launches a selected version without creating or changing a saved profile.
-pub async fn launch_quick(app: &AppHandle, state: &AppState, version_id: &str) -> Result<u32> {
+pub async fn launch_quick(
+    app: &AppHandle,
+    state: &AppState,
+    version_id: &str,
+    account_id: Option<&str>,
+) -> Result<u32> {
     if version_id.is_empty()
         || version_id.len() > 160
         || !version_id
@@ -425,6 +484,7 @@ pub async fn launch_quick(app: &AppHandle, state: &AppState, version_id: &str) -
         loader: "vanilla".into(),
         installed_version: Some(version_id.to_string()),
         isolated: false,
+        account_id: account_id.map(|id| id.to_string()),
         ..Default::default()
     };
     launch_profile(app, state, profile, None).await
@@ -449,11 +509,39 @@ async fn launch_profile(
     }
 
     let mc_root = paths::minecraft_root(app, &settings)?;
-    let jar = install::version_dir(&mc_root, &version_id)
-        .join(format!("{}.jar", paths::sanitize_segment(&version_id)));
-    if !jar.exists() {
+    if install::installed_jar(&mc_root, &version_id).is_none() {
         return Err(AppError::msg(format!(
             "Version {version_id} is not installed yet. Install it from the Versions page."
+        )));
+    }
+
+    // Memory that the machine cannot provide is refused here, where the reason
+    // is visible, instead of becoming a Java error the user cannot read.
+    let min_ram = if profile.min_ram_mb > 0 {
+        profile.min_ram_mb
+    } else {
+        settings.min_ram_mb
+    };
+    let max_ram = if profile.max_ram_mb > 0 {
+        profile.max_ram_mb
+    } else {
+        settings.max_ram_mb
+    };
+    if min_ram > max_ram {
+        return Err(AppError::msg(format!(
+            "This profile starts at {min_ram} MB but is capped at {max_ram} MB. Raise the maximum or lower the start value."
+        )));
+    }
+    if max_ram < 512 {
+        return Err(AppError::msg(
+            "Minecraft needs at least 512 MB of memory. Raise the maximum in Settings -> Memory.",
+        ));
+    }
+    let system = crate::system::info();
+    if system.total_ram_mb > 0 && u64::from(max_ram) > system.total_ram_mb {
+        return Err(AppError::msg(format!(
+            "This profile asks for {max_ram} MB of memory, but this computer has {} MB in total. Lower the maximum in Settings -> Memory.",
+            system.total_ram_mb
         )));
     }
 
@@ -504,6 +592,7 @@ async fn launch_profile(
         profile: &profile,
         account: &account,
         version: &version,
+        chain: &chain,
         version_id: &version_id,
         mc_root: &mc_root,
         game_dir: &game_dir,
@@ -674,17 +763,56 @@ fn flush_lines(app: &AppHandle, pending: &mut Vec<(String, String)>) {
     let _ = app.emit(GAME_LOG_EVENT, payload);
 }
 
-/// Reads one of the game's pipes line by line into the log channel. Kept
-/// generic so stdout and stderr can be pumped by the same code.
-async fn pump_pipe<R>(reader: R, stream: &'static str, sink: tokio::sync::mpsc::UnboundedSender<(String, String)>)
-where
+/// Reads one of the game's pipes into the log channel. Minecraft and mods do
+/// not always write UTF-8 (old mods, Windows console code pages), so bytes are
+/// decoded lossily instead of dropping the line, and a line that never ends is
+/// flushed once it grows too large rather than eating memory.
+async fn pump_pipe<R>(
+    mut reader: R,
+    stream: &'static str,
+    sink: tokio::sync::mpsc::UnboundedSender<(String, String)>,
+) where
     R: tokio::io::AsyncRead + Unpin,
 {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        if sink.send((stream.to_string(), line)).is_err() {
-            break;
+    const MAX_PENDING: usize = 256 * 1024;
+    let mut pending: Vec<u8> = Vec::with_capacity(8192);
+    let mut chunk = vec![0u8; 16 * 1024];
+    'read: loop {
+        let read = match reader.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(_) => break,
+        };
+        pending.extend_from_slice(&chunk[..read]);
+        loop {
+            let newline = pending.iter().position(|byte| *byte == b'\n');
+            let Some(position) = newline else { break };
+            let mut line: Vec<u8> = pending.drain(..=position).collect();
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if sink
+                .send((stream.to_string(), String::from_utf8_lossy(&line).to_string()))
+                .is_err()
+            {
+                break 'read;
+            }
         }
+        if pending.len() > MAX_PENDING {
+            let line = String::from_utf8_lossy(&pending).to_string();
+            pending.clear();
+            if sink.send((stream.to_string(), line)).is_err() {
+                break;
+            }
+        }
+    }
+    if !pending.is_empty()
+        && sink
+            .send((stream.to_string(), String::from_utf8_lossy(&pending).to_string()))
+            .is_err()
+    {
+        return;
     }
 }
 
@@ -723,13 +851,8 @@ async fn resolve_java(
     }
 
     let detected = crate::java::detect(app, settings, None).await;
-    if let Some(matching) = detected.iter().find(|info| info.major == required) {
+    if let Some(matching) = crate::java::pick_runtime(&detected, required) {
         return Ok(PathBuf::from(&matching.path));
-    }
-    if let Some(any) = detected.first() {
-        if any.major >= required {
-            return Ok(PathBuf::from(&any.path));
-        }
     }
     Err(AppError::msg(format!(
         "No Java {required} was found on this computer. Open Settings -> Java and install or select a runtime."
@@ -738,8 +861,26 @@ async fn resolve_java(
 
 #[cfg(test)]
 mod tests {
-    use super::{library_classpath_path, parse_server_address};
-    use crate::mc::version_json::{Artifact, Library, LibraryDownloads};
+    use super::{
+        command_line_length, library_classpath_path, parse_server_address, prepare,
+        split_legacy_arguments, strip_memory_flags, substitute, LaunchInput,
+        WINDOWS_COMMAND_LINE_LIMIT,
+    };
+    use crate::accounts::Account;
+    use crate::mc::install;
+    use crate::mc::version_json::{self, Artifact, Library, LibraryDownloads, VersionJson};
+    use crate::profiles::Profile;
+    use crate::settings::Settings;
+    use std::path::{Path, PathBuf};
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nocturne-launch-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp root");
+        dir
+    }
 
     #[test]
     fn parses_server_address_and_default_port() {
@@ -791,5 +932,134 @@ mod tests {
             library_classpath_path(&library).as_deref(),
             Some("custom/fabric-loader.jar")
         );
+    }
+
+    #[test]
+    fn substitutes_placeholders_and_strips_duplicate_memory_flags() {
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("auth_player_name", "Player".to_string());
+        assert_eq!(
+            substitute("--username ${auth_player_name} --demo", &vars),
+            "--username Player --demo"
+        );
+        let args = vec![
+            "-Xms512M".to_string(),
+            "-Xmx2G".to_string(),
+            "-XX:+UseG1GC".to_string(),
+        ];
+        assert_eq!(strip_memory_flags(&args), vec!["-XX:+UseG1GC".to_string()]);
+    }
+
+    #[test]
+    fn splits_legacy_arguments_with_quotes() {
+        assert_eq!(
+            split_legacy_arguments(r#"--username Steve --version "1.7.10 Forge""#),
+            vec!["--username", "Steve", "--version", "1.7.10 Forge"]
+        );
+    }
+
+    #[test]
+    fn windows_command_line_length_is_checked() {
+        let long = vec!["-cp".to_string(), "a".repeat(WINDOWS_COMMAND_LINE_LIMIT)];
+        assert!(command_line_length(Path::new("java.exe"), &long) > WINDOWS_COMMAND_LINE_LIMIT);
+        assert!(
+            command_line_length(Path::new("java.exe"), &["-version".to_string()])
+                < WINDOWS_COMMAND_LINE_LIMIT
+        );
+    }
+
+    #[test]
+    fn prepared_loader_launch_uses_the_parent_jar() {
+        let root = temp_root("prepare");
+        let vanilla = install::version_dir(&root, "1.21.4");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(vanilla.join("1.21.4.jar"), b"jar").unwrap();
+        let library = root
+            .join("libraries")
+            .join("net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar");
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, b"jar").unwrap();
+
+        let version_id = "fabric-loader-0.16.9-1.21.4";
+        let chain = vec![
+            VersionJson {
+                id: "1.21.4".into(),
+                main_class: "net.minecraft.client.main.Main".into(),
+                minecraft_arguments: Some("--username ${auth_player_name}".into()),
+                ..VersionJson::default()
+            },
+            VersionJson {
+                id: version_id.into(),
+                inherits_from: Some("1.21.4".into()),
+                main_class: "net.fabricmc.loader.impl.launch.knot.KnotClient".into(),
+                libraries: vec![Library {
+                    name: "net.fabricmc:fabric-loader:0.16.9".into(),
+                    ..Library::default()
+                }],
+                ..VersionJson::default()
+            },
+        ];
+        let resolved = version_json::resolve(&chain);
+        let settings = Settings::default();
+        let profile = Profile {
+            id: "profile".into(),
+            name: "Test".into(),
+            mc_version: "1.21.4".into(),
+            ..Profile::default()
+        };
+        let account = Account {
+            name: "Player".into(),
+            uuid: "0123456789abcdef0123456789abcdef".into(),
+            ..Account::default()
+        };
+        let game_dir = root.join("game");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        let java_path = root.join("java.exe");
+
+        let prepared = prepare(LaunchInput {
+            settings: &settings,
+            profile: &profile,
+            account: &account,
+            version: &resolved,
+            chain: &chain,
+            version_id,
+            mc_root: &root,
+            game_dir: &game_dir,
+            java_path: &java_path,
+            server_address: None,
+        })
+        .expect("prepare succeeds");
+
+        let classpath = prepared
+            .args
+            .iter()
+            .position(|arg| arg == "-cp")
+            .map(|index| prepared.args[index + 1].clone())
+            .expect("classpath argument");
+        assert!(classpath.contains("1.21.4.jar"), "parent jar in {classpath}");
+        assert!(classpath.contains("fabric-loader-0.16.9.jar"));
+        assert!(prepared
+            .args
+            .contains(&"net.fabricmc.loader.impl.launch.knot.KnotClient".to_string()));
+        assert!(prepared.args.contains(&"--username".to_string()));
+        assert_eq!(prepared.natives_dir, install::natives_dir(&root, version_id));
+
+        // A library that is listed but absent must stop the launch with an
+        // actionable message instead of starting a broken game.
+        std::fs::remove_file(&library).unwrap();
+        let error = prepare(LaunchInput {
+            settings: &settings,
+            profile: &profile,
+            account: &account,
+            version: &resolved,
+            chain: &chain,
+            version_id,
+            mc_root: &root,
+            game_dir: &game_dir,
+            java_path: &java_path,
+            server_address: None,
+        })
+        .expect_err("a missing library must fail");
+        assert!(error.to_string().contains("fabric-loader"));
     }
 }

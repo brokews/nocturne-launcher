@@ -81,11 +81,20 @@ pub fn load(app: &AppHandle) -> ProfileStore {
     if !path.exists() {
         return ProfileStore::default();
     }
-    paths::read_json::<ProfileStore>(&path).unwrap_or_default()
+    // A damaged profiles.json falls back to the last good copy instead of
+    // making every profile disappear.
+    match paths::read_json_recovering::<ProfileStore>(&path) {
+        Ok(store) => store,
+        Err(err) => {
+            eprintln!("profiles.json could not be read ({err}); keeping the file for repair");
+            let _ = paths::quarantine(&path);
+            ProfileStore::default()
+        }
+    }
 }
 
 pub fn save(app: &AppHandle, store: &ProfileStore) -> Result<()> {
-    paths::write_json(&store_path(app)?, store)
+    paths::write_json_with_backup(&store_path(app)?, store)
 }
 
 /// Directory that holds this profile's game files.

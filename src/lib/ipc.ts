@@ -102,7 +102,8 @@ export const api = {
   deleteVersion: (versionId: string) => call<void>("delete_version", { versionId }),
   launchGame: (profileId: string | null, serverAddress?: string | null) =>
     call<number>("launch_game", { profileId, serverAddress: serverAddress ?? null }),
-  launchQuick: (versionId: string) => call<number>("launch_quick", { versionId }),
+  launchQuick: (versionId: string, accountId?: string | null) =>
+    call<number>("launch_quick", { versionId, accountId: accountId ?? null }),
   stopGame: () => call<void>("stop_game"),
   gameStatus: () => call<GameStatus>("game_status"),
   cancelTask: (taskId: string) => call<void>("cancel_task", { taskId }),
@@ -145,8 +146,8 @@ export const api = {
 
   listBackups: () => call<BackupEntry[]>("list_backups"),
   createBackup: (profileId: string) => call<BackupEntry>("create_backup", { profileId }),
-  restoreBackup: (fileName: string, profileId: string) =>
-    call<number>("restore_backup", { fileName, profileId }),
+  restoreBackup: (fileName: string, profileId: string, overwrite = false) =>
+    call<number>("restore_backup", { fileName, profileId, overwrite }),
   deleteBackup: (fileName: string) => call<void>("delete_backup", { fileName }),
 
   listLogs: () => call<LogFile[]>("list_logs"),

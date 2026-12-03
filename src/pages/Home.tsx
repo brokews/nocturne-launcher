@@ -92,10 +92,20 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     if (game.running) setPhase("idle");
   }, [game.running]);
 
-  const isInstalled = useMemo(
-    () => installed.some((version) => version.id === selectedVersion),
+  // A version JSON alone is not an installation: only `complete` means the
+  // game jar is really there.
+  const installedVersion = useMemo(
+    () => installed.find((version) => version.id === selectedVersion),
     [installed, selectedVersion],
   );
+  const isInstalled = Boolean(installedVersion?.complete);
+  // When the selected version is the active profile's own version, the profile
+  // is launched through launch_game so its Java, RAM, JVM arguments, account
+  // and isolated mods folder are used.
+  const profileVersion = activeProfile
+    ? (activeProfile.installedVersion ?? activeProfile.mcVersion)
+    : null;
+  const launchesProfile = Boolean(activeProfile && selectedVersion === profileVersion);
   const versionOptions = useMemo(() => {
     const options = new Map<string, string>();
     for (const version of manifest?.versions ?? []) {
@@ -169,11 +179,24 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
     try {
       if (!isInstalled) {
         setPhase("install");
-        await api.installGame(selectedVersion, "vanilla", null, null);
+        if (launchesProfile && activeProfile) {
+          await api.installGame(
+            selectedVersion,
+            activeProfile.loader,
+            activeProfile.loaderVersion,
+            activeProfile.id,
+          );
+        } else {
+          await api.installGame(selectedVersion, "vanilla", null, null);
+        }
         await reloadInstalled();
       }
       setPhase("launch");
-      await api.launchQuick(selectedVersion);
+      if (launchesProfile && activeProfile) {
+        await api.launchGame(activeProfile.id);
+      } else {
+        await api.launchQuick(selectedVersion, activeAccount?.id ?? null);
+      }
       notify(t("toast.launched"), "success");
       await refreshGame();
     } catch (cause) {
@@ -234,10 +257,8 @@ export function HomePage({ onNavigate }: { onNavigate: (page: PageId) => void })
                     {accountKind}
                   </Chip>
                   <Chip>{selectedVersion || "—"}</Chip>
-                  {installed.find((version) => version.id === selectedVersion)?.loader && (
-                    <Chip tone="hot">
-                      {installed.find((version) => version.id === selectedVersion)?.loader}
-                    </Chip>
+                  {installedVersion?.loader && (
+                    <Chip tone="hot">{installedVersion.loader}</Chip>
                   )}
                   {isInstalled ? (
                     <Chip>{t("common.installed")}</Chip>
